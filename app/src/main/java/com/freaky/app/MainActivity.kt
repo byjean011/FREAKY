@@ -135,12 +135,12 @@ private fun FreakyApp() {
             }
             .addOnFailureListener { cloudReady = false; syncError = true }
     }
-    var tab by remember { mutableIntStateOf(0) }
-    var editingRoutineId by remember { mutableStateOf<String?>(null) }
-    var activeRoutineId by remember { mutableStateOf<String?>(null) }
-    var completedSets by remember { mutableStateOf(mapOf<String, Int>()) }
-    var loads by remember { mutableStateOf(mapOf<String, String>()) }
-    var repsDone by remember { mutableStateOf(mapOf<String, String>()) }
+    var tab by remember(uid) { mutableIntStateOf(0) }
+    var editingRoutineId by remember(uid) { mutableStateOf<String?>(null) }
+    var activeRoutineId by remember(uid) { mutableStateOf<String?>(null) }
+    var completedSets by remember(uid) { mutableStateOf(mapOf<String, Int>()) }
+    var loads by remember(uid) { mutableStateOf(mapOf<String, String>()) }
+    var repsDone by remember(uid) { mutableStateOf(mapOf<String, String>()) }
     val sessions = historyCount(historyRaw)
     val lastWorkout = lastHistoryName(historyRaw)
     var restRemaining by remember { mutableIntStateOf(0) }
