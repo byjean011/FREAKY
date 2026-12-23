@@ -112,7 +112,7 @@ private fun FreakyApp() {
                     saveRoutines(context, routines.toList())
                 } else {
                     FirebaseFirestore.getInstance().collection("users").document(uid)
-                        .set(mapOf("routinesJson" to routinesToJson(routines.toList())))
+                        .set(mapOf("routinesJson" to routinesToJson(routines.toList())), com.google.firebase.firestore.SetOptions.merge())
                 }
                 cloudReady = true
             }
