@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -141,6 +142,8 @@ private fun FreakyApp() {
     }
     var tab by remember(uid) { mutableIntStateOf(0) }
     var editingRoutineId by remember(uid) { mutableStateOf<String?>(null) }
+    var editingRoutineDraft by remember(uid) { mutableStateOf<Routine?>(null) }
+    var showCancelRoutineDialog by remember(uid) { mutableStateOf(false) }
     var activeRoutineId by remember(uid) { mutableStateOf<String?>(null) }
     var completedSets by remember(uid) { mutableStateOf(mapOf<String, Int>()) }
     var loads by remember(uid) { mutableStateOf(mapOf<String, String>()) }
@@ -171,6 +174,8 @@ private fun FreakyApp() {
         persist()
     }
 
+    BackHandler(enabled = editingRoutineId != null) { showCancelRoutineDialog = true }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = White, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg, bottomBar = {
             if (activeRoutineId == null && editingRoutineId == null) {
@@ -187,7 +192,7 @@ private fun FreakyApp() {
             }
         }) { padding ->
             val active = routines.firstOrNull { it.id == activeRoutineId }
-            val editing = routines.firstOrNull { it.id == editingRoutineId }
+            val editing = editingRoutineDraft
             when {
                 active != null -> WorkoutPage(active, completedSets, loads, repsDone, restRemaining, restRunning,
                     onLoad = { k,v -> loads = loads + (k to v) },
@@ -221,22 +226,29 @@ private fun FreakyApp() {
                         restRunning = false; restRemaining = 0; tab = 2
                     }, modifier = Modifier.padding(padding))
                 editing != null -> RoutineEditorPage(editing,
-                    onName = { replaceRoutine(editing.copy(name = it)) },
-                    onAdd = { exercise -> replaceRoutine(editing.copy(exercises = editing.exercises + exercise)) },
-                    onUpdate = { exercise -> replaceRoutine(editing.copy(exercises = editing.exercises.map { if (it.id == exercise.id) exercise else it })) },
-                    onDelete = { id -> replaceRoutine(editing.copy(exercises = editing.exercises.filterNot { it.id == id })) },
-                    onBack = { editingRoutineId = null }, modifier = Modifier.padding(padding))
+                    onName = { editingRoutineDraft = editing.copy(name = it) },
+                    onAdd = { exercise -> editingRoutineDraft = editing.copy(exercises = editing.exercises + exercise) },
+                    onUpdate = { exercise -> editingRoutineDraft = editing.copy(exercises = editing.exercises.map { if (it.id == exercise.id) exercise else it }) },
+                    onDelete = { id -> editingRoutineDraft = editing.copy(exercises = editing.exercises.filterNot { it.id == id }) },
+                    onBack = { showCancelRoutineDialog = true },
+                    onSave = {
+                        val index = routines.indexOfFirst { it.id == editing.id }
+                        if (index >= 0) routines[index] = editing else routines.add(editing)
+                        persist()
+                        editingRoutineId = null
+                        editingRoutineDraft = null
+                    }, modifier = Modifier.padding(padding))
                 else -> when (tab) {
                     0 -> HomePage(routines.size, sessions, lastWorkout, onCreate = {
                         val r = Routine(newId(), "Minha rotina", emptyList())
-                        routines.add(r); persist(); editingRoutineId = r.id
+                        editingRoutineId = r.id; editingRoutineDraft = r
                     }, onRoutines = { tab = 1 }, modifier = Modifier.padding(padding))
                     1 -> RoutinesPage(routines.toList(),
                         onCreate = {
                             val r = Routine(newId(), "Nova rotina", emptyList())
-                            routines.add(r); persist(); editingRoutineId = r.id
+                            editingRoutineId = r.id; editingRoutineDraft = r
                         },
-                        onEdit = { editingRoutineId = it.id },
+                        onEdit = { editingRoutineId = it.id; editingRoutineDraft = it },
                         onBack = { tab = 0 },
                         onDelete = { routines.removeAll { r -> r.id == it.id }; persist() },
                         onStart = {
@@ -258,6 +270,23 @@ private fun FreakyApp() {
                     )
                 }
             }
+        }
+        if (showCancelRoutineDialog && editingRoutineId != null) {
+            AlertDialog(
+                onDismissRequest = { showCancelRoutineDialog = false },
+                containerColor = Panel,
+                title = { Text("cancelar rotina?", color = White) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showCancelRoutineDialog = false
+                        editingRoutineId = null
+                        editingRoutineDraft = null
+                    }) { Text("Sim", color = White) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCancelRoutineDialog = false }) { Text("Não", color = Muted) }
+                }
+            )
         }
     }
 }
@@ -361,7 +390,7 @@ private fun RoutinesPage(routines: List<Routine>, onCreate: () -> Unit, onEdit: 
 
 @Composable
 private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onAdd: (Exercise) -> Unit,
-    onUpdate: (Exercise) -> Unit, onDelete: (String) -> Unit, onBack: () -> Unit, modifier: Modifier) {
+    onUpdate: (Exercise) -> Unit, onDelete: (String) -> Unit, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier) {
     var showExerciseDialog by remember { mutableStateOf(false) }
     var selectedExercise by remember { mutableStateOf<Exercise?>(null) }
     Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
@@ -382,7 +411,7 @@ private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onAdd:
         if (routine.exercises.isEmpty()) {
             Text("Ainda não há exercícios. Adicione um exercício para montar sua ficha.", color = Muted, fontSize = 12.sp)
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(routine.exercises, key = { it.id }) { e ->
                     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -397,6 +426,12 @@ private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onAdd:
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = onSave, modifier = Modifier.fillMaxWidth().height(50.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = White), shape = RoundedCornerShape(12.dp)) {
+            Text("Salvar rotina", color = Color.Black, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(12.dp))
     }
     if (showExerciseDialog) {
         ExerciseDialog(initial = selectedExercise, onDismiss = { showExerciseDialog = false }, onSave = {
