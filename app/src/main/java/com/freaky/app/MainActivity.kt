@@ -21,10 +21,10 @@ import androidx.compose.ui.unit.sp
 
 private val Bg = Color(0xFF090909)
 private val Panel = Color(0xFF191919)
-private val Red = Color(0xFFE53935)
+private val Red = Color(0xFFFFFFFF)
 private val Muted = Color(0xFF999999)
 private val White = Color(0xFFF5F5F5)
-private val Green = Color(0xFF59C786)
+private val Green = Color(0xFFBDBDBD)
 
 private data class Exercise(val name: String, val sets: Int, val reps: String, val muscle: String)
 private data class Routine(val name: String, val tag: String, val exercises: List<Exercise>)
@@ -53,7 +53,7 @@ private fun FreakyApp() {
     var sessions by remember { mutableIntStateOf(0) }
     var last by remember { mutableStateOf("Nenhum treino registrado") }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Panel)) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = White, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg, bottomBar = {
             if (active == null) {
                 NavigationBar(containerColor = Panel) {
@@ -90,7 +90,7 @@ private fun HomePage(sessions: Int, last: String, begin: (Routine) -> Unit, seeA
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("FREAKY", color = Red, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+                    Text("FREAKY", color = White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                     Text("Vamos treinar.", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                     Text("Registre. Evolua. Repita.", color = Muted, fontSize = 13.sp)
                 }
