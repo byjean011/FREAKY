@@ -107,6 +107,8 @@ private fun FreakyApp() {
     val uid = currentUser!!.uid
     val routines = remember(uid) { mutableStateListOf<Routine>().apply { addAll(loadRoutines(context, uid)) } }
     var historyRaw by remember(uid) { mutableStateOf(loadHistory(context, uid)) }
+    var profileName by remember(uid) { mutableStateOf(currentUser?.displayName ?: "") }
+    var profileBio by remember(uid) { mutableStateOf("") }
     var cloudReady by remember(uid) { mutableStateOf(false) }
     var syncError by remember(uid) { mutableStateOf(false) }
     LaunchedEffect(uid) {
@@ -114,6 +116,8 @@ private fun FreakyApp() {
             .addOnSuccessListener { document ->
                 val cloudJson = document.getString("routinesJson")
                 val cloudHistory = document.getString("historyJson")
+                profileName = document.getString("displayName") ?: currentUser?.displayName ?: currentUser?.email?.substringBefore("@").orEmpty()
+                profileBio = document.getString("bio") ?: ""
                 if (cloudJson != null) {
                     routines.clear()
                     routines.addAll(parseRoutines(cloudJson))
@@ -240,7 +244,18 @@ private fun FreakyApp() {
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
                     2 -> HistoryPage(sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
-                    else -> ProfilePage(onBack = { tab = 0 }, onSignOut = { auth.signOut() }, syncError = syncError, modifier = Modifier.padding(padding))
+                    else -> ProfilePage(
+                        displayName = profileName, email = currentUser?.email.orEmpty(), bio = profileBio,
+                        onSave = { name, bio ->
+                            profileName = name
+                            profileBio = bio
+                            FirebaseFirestore.getInstance().collection("users").document(uid)
+                                .set(mapOf("displayName" to name, "bio" to bio), com.google.firebase.firestore.SetOptions.merge())
+                                .addOnFailureListener { syncError = true }
+                        },
+                        onBack = { tab = 0 }, onSignOut = { auth.signOut() }, syncError = syncError,
+                        modifier = Modifier.padding(padding)
+                    )
                 }
             }
         }
@@ -506,27 +521,84 @@ private fun HistoryPage(sessions: Int, last: String, onBack: () -> Unit, modifie
 }
 
 @Composable
-private fun ProfilePage(onBack: () -> Unit, onSignOut: () -> Unit, syncError: Boolean, modifier: Modifier) {
+private fun ProfilePage(
+    displayName: String,
+    email: String,
+    bio: String,
+    onSave: (String, String) -> Unit,
+    onBack: () -> Unit,
+    onSignOut: () -> Unit,
+    syncError: Boolean,
+    modifier: Modifier
+) {
+    var editing by remember { mutableStateOf(false) }
+    var nameDraft by remember(displayName) { mutableStateOf(displayName) }
+    var bioDraft by remember(bio) { mutableStateOf(bio) }
+
     Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
-            Text("Perfil", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            IconButton(onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
+            Text("Meu perfil", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
         }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(17.dp)) {
-            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.AccountCircle, null, tint = White, modifier = Modifier.size(48.dp))
-                Spacer(Modifier.width(13.dp))
-                Column { Text("Atleta FREAKY", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Text("Seu espaço de evolução", color = Muted, fontSize = 12.sp) }
+            Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Filled.AccountCircle, null, tint = White, modifier = Modifier.size(68.dp))
+                Spacer(Modifier.height(9.dp))
+                Text(displayName.ifBlank { "Atleta FREAKY" }, color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(email, color = Muted, fontSize = 12.sp)
+                if (bio.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(bio, color = Soft, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = { nameDraft = displayName; bioDraft = bio; editing = true }) {
+                    Icon(Icons.Filled.Edit, null); Spacer(Modifier.width(6.dp)); Text("Editar perfil")
+                }
             }
         }
+        ProfileRow("Privacidade", "Privado")
+        Text("Seu perfil fica privado nesta versão. As opções sociais serão ativadas com controles de segurança próprios.",
+            color = Muted, fontSize = 12.sp)
         ProfileRow("Unidade de carga", "Quilogramas (kg)")
         ProfileRow("Tema", "Escuro")
-        ProfileRow("Versão", "0.3.0")
-        Text(if (syncError) "Sincronização pendente. Verifique sua conexão e tente novamente ao reabrir o app."
-            else "Rotinas e histórico vinculados à sua conta.", color = if (syncError) Color(0xFFFFB74D) else Muted, fontSize = 12.sp)
+        ProfileRow("Versão", "0.4.0")
+        Text(
+            if (syncError) "Não foi possível sincronizar. Verifique sua conexão."
+            else "Seu perfil e seus dados de treino estão vinculados à sua conta.",
+            color = if (syncError) Color(0xFFFFB74D) else Muted, fontSize = 12.sp
+        )
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
             Icon(Icons.Filled.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sair da conta")
         }
+    }
+
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            containerColor = Panel,
+            title = { Text("Editar perfil", color = White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameDraft, onValueChange = { nameDraft = it.take(40) },
+                        label = { Text("Nome de exibição") }, singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = bioDraft, onValueChange = { bioDraft = it.take(120) },
+                        label = { Text("Descrição") }, minLines = 2, maxLines = 3
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (nameDraft.isNotBlank()) {
+                        onSave(nameDraft.trim(), bioDraft.trim())
+                        editing = false
+                    }
+                }) { Text("Salvar", color = White) }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancelar", color = Muted) } }
+        )
     }
 }
 
