@@ -1,9 +1,9 @@
 package com.freaky.app
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,26 +15,57 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Bg = Color(0xFF090909)
 private val Panel = Color(0xFF191919)
-private val Red = Color(0xFFFFFFFF)
-private val Muted = Color(0xFF999999)
 private val White = Color(0xFFF5F5F5)
-private val Green = Color(0xFFBDBDBD)
+private val Muted = Color(0xFF999999)
+private val Soft = Color(0xFFBDBDBD)
 
-private data class Exercise(val name: String, val sets: Int, val reps: String, val muscle: String)
-private data class Routine(val name: String, val tag: String, val exercises: List<Exercise>)
-
-private val routines = listOf(
-    Routine("Peito + tríceps", "PUSH", listOf(Exercise("Supino reto",3,"6–10","Peito"), Exercise("Supino inclinado",3,"8–12","Peito"), Exercise("Crucifixo máquina",2,"10–15","Peito"), Exercise("Tríceps na polia",3,"8–12","Tríceps"))),
-    Routine("Costas + bíceps", "PULL", listOf(Exercise("Puxada frontal",3,"8–12","Costas"), Exercise("Remada baixa",3,"8–12","Costas"), Exercise("Rosca direta",3,"8–12","Bíceps"), Exercise("Rosca martelo",2,"10–12","Bíceps"))),
-    Routine("Pernas", "LEGS", listOf(Exercise("Agachamento",3,"6–10","Quadríceps"), Exercise("Leg press",3,"10–12","Quadríceps"), Exercise("Mesa flexora",3,"10–15","Posterior"), Exercise("Panturrilha",3,"12–15","Panturrilha"))),
-    Routine("Superior", "UPPER", listOf(Exercise("Supino máquina",3,"8–12","Peito"), Exercise("Remada articulada",3,"8–12","Costas"), Exercise("Elevação lateral",3,"12–15","Ombros"), Exercise("Tríceps na polia",2,"10–12","Tríceps")))
+private data class Exercise(
+    val id: String, val name: String, val muscle: String,
+    val sets: Int, val reps: String, val rest: Int
 )
+private data class Routine(val id: String, val name: String, val exercises: List<Exercise>)
+
+private fun loadRoutines(context: Context): List<Routine> {
+    return try {
+        val raw = context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).getString("routines", "[]") ?: "[]"
+        val array = JSONArray(raw)
+        (0 until array.length()).map { i ->
+            val obj = array.getJSONObject(i)
+            val exArray = obj.optJSONArray("exercises") ?: JSONArray()
+            val exercises = (0 until exArray.length()).map { j ->
+                val e = exArray.getJSONObject(j)
+                Exercise(e.optString("id"), e.optString("name"), e.optString("muscle"),
+                    e.optInt("sets", 3), e.optString("reps", "8–12"), e.optInt("rest", 90))
+            }
+            Routine(obj.optString("id"), obj.optString("name"), exercises)
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveRoutines(context: Context, routines: List<Routine>) {
+    val array = JSONArray()
+    routines.forEach { r ->
+        val ex = JSONArray()
+        r.exercises.forEach { e ->
+            ex.put(JSONObject().put("id", e.id).put("name", e.name).put("muscle", e.muscle)
+                .put("sets", e.sets).put("reps", e.reps).put("rest", e.rest))
+        }
+        array.put(JSONObject().put("id", r.id).put("name", r.name).put("exercises", ex))
+    }
+    context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).edit().putString("routines", array.toString()).apply()
+}
+
+private fun newId() = java.util.UUID.randomUUID().toString()
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,143 +76,179 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun FreakyApp() {
+    val context = LocalContext.current
+    val routines = remember { mutableStateListOf<Routine>().apply { addAll(loadRoutines(context)) } }
     var tab by remember { mutableIntStateOf(0) }
-    var active by remember { mutableStateOf<Routine?>(null) }
-    var completed by remember { mutableStateOf(mapOf<String, Int>()) }
+    var editingRoutineId by remember { mutableStateOf<String?>(null) }
+    var activeRoutineId by remember { mutableStateOf<String?>(null) }
+    var completedSets by remember { mutableStateOf(mapOf<String, Int>()) }
     var loads by remember { mutableStateOf(mapOf<String, String>()) }
-    var reps by remember { mutableStateOf(mapOf<String, String>()) }
+    var repsDone by remember { mutableStateOf(mapOf<String, String>()) }
     var sessions by remember { mutableIntStateOf(0) }
-    var last by remember { mutableStateOf("Nenhum treino registrado") }
+    var lastWorkout by remember { mutableStateOf("Nenhum treino registrado") }
+    var restRemaining by remember { mutableIntStateOf(0) }
+    var restRunning by remember { mutableStateOf(false) }
+
+    fun persist() = saveRoutines(context, routines.toList())
+    fun replaceRoutine(updated: Routine) {
+        val index = routines.indexOfFirst { it.id == updated.id }
+        if (index >= 0) routines[index] = updated
+        persist()
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = White, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg, bottomBar = {
-            if (active == null) {
+            if (activeRoutineId == null && editingRoutineId == null) {
                 NavigationBar(containerColor = Panel) {
-                    val names = listOf("Início", "Treinos", "Histórico", "Perfil")
+                    val names = listOf("Início", "Rotinas", "Histórico", "Perfil")
                     val icons = listOf(Icons.Filled.Home, Icons.Filled.FitnessCenter, Icons.Filled.History, Icons.Filled.Person)
                     names.forEachIndexed { i, name ->
-                        NavigationBarItem(tab == i, { tab = i }, icon = { Icon(icons[i], null) }, label = { Text(name) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Red, selectedTextColor = Red, indicatorColor = Red.copy(alpha = .15f), unselectedIconColor = Muted, unselectedTextColor = Muted))
+                        NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                            icon = { Icon(icons[i], null) }, label = { Text(name) },
+                            colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
+                                indicatorColor = White.copy(alpha = .12f), unselectedIconColor = Muted, unselectedTextColor = Muted))
                     }
                 }
             }
         }) { padding ->
-            val begin: (Routine) -> Unit = { r -> active = r; completed = emptyMap(); loads = emptyMap(); reps = emptyMap() }
-            if (active != null) {
-                WorkoutPage(active!!, completed, loads, reps,
-                    { k,v -> loads = loads + (k to v) },
-                    { k,v -> reps = reps + (k to v) },
-                    { e -> completed = completed + (e.name to ((completed[e.name] ?: 0) + 1).coerceAtMost(e.sets)) },
-                    { sessions++; last = active!!.name; active = null; tab = 2 },
-                    Modifier.padding(padding))
-            } else when (tab) {
-                0 -> HomePage(sessions, last, begin, { tab = 1 }, Modifier.padding(padding))
-                1 -> RoutinesPage(begin, Modifier.padding(padding))
-                2 -> HistoryPage(sessions, last, Modifier.padding(padding))
-                else -> ProfilePage(Modifier.padding(padding))
+            val active = routines.firstOrNull { it.id == activeRoutineId }
+            val editing = routines.firstOrNull { it.id == editingRoutineId }
+            when {
+                active != null -> WorkoutPage(active, completedSets, loads, repsDone, restRemaining, restRunning,
+                    onLoad = { k,v -> loads = loads + (k to v) },
+                    onReps = { k,v -> repsDone = repsDone + (k to v) },
+                    onComplete = { e ->
+                        val n = ((completedSets[e.id] ?: 0) + 1).coerceAtMost(e.sets)
+                        completedSets = completedSets + (e.id to n)
+                        if (n < e.sets) { restRemaining = e.rest; restRunning = true }
+                    },
+                    onPause = { restRunning = !restRunning },
+                    onSkip = { restRemaining = 0; restRunning = false },
+                    onAddTime = { restRemaining = (restRemaining + 15).coerceAtMost(3600) },
+                    onFinish = {
+                        sessions++; lastWorkout = active.name; activeRoutineId = null
+                        restRunning = false; restRemaining = 0; tab = 2
+                    }, modifier = Modifier.padding(padding))
+                editing != null -> RoutineEditorPage(editing,
+                    onName = { replaceRoutine(editing.copy(name = it)) },
+                    onAdd = { exercise -> replaceRoutine(editing.copy(exercises = editing.exercises + exercise)) },
+                    onUpdate = { exercise -> replaceRoutine(editing.copy(exercises = editing.exercises.map { if (it.id == exercise.id) exercise else it })) },
+                    onDelete = { id -> replaceRoutine(editing.copy(exercises = editing.exercises.filterNot { it.id == id })) },
+                    onBack = { editingRoutineId = null }, modifier = Modifier.padding(padding))
+                else -> when (tab) {
+                    0 -> HomePage(routines.size, sessions, lastWorkout, onCreate = {
+                        val r = Routine(newId(), "Minha rotina", emptyList())
+                        routines.add(r); persist(); editingRoutineId = r.id
+                    }, onRoutines = { tab = 1 }, modifier = Modifier.padding(padding))
+                    1 -> RoutinesPage(routines.toList(),
+                        onCreate = {
+                            val r = Routine(newId(), "Nova rotina", emptyList())
+                            routines.add(r); persist(); editingRoutineId = r.id
+                        },
+                        onEdit = { editingRoutineId = it.id },
+                        onDelete = { routines.removeAll { r -> r.id == it.id }; persist() },
+                        onStart = {
+                            activeRoutineId = it.id; completedSets = emptyMap(); loads = emptyMap(); repsDone = emptyMap()
+                            restRemaining = 0; restRunning = false
+                        }, modifier = Modifier.padding(padding))
+                    2 -> HistoryPage(sessions, lastWorkout, Modifier.padding(padding))
+                    else -> ProfilePage(Modifier.padding(padding))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HomePage(sessions: Int, last: String, begin: (Routine) -> Unit, seeAll: () -> Unit, modifier: Modifier) {
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(15.dp), contentPadding = PaddingValues(top = 22.dp, bottom = 24.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("FREAKY", color = White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-                    Text("Vamos treinar.", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("Registre. Evolua. Repita.", color = Muted, fontSize = 13.sp)
-                }
-                Icon(Icons.Filled.AccountCircle, null, tint = Red, modifier = Modifier.size(42.dp))
-            }
+private fun HomePage(routineCount: Int, sessions: Int, last: String, onCreate: () -> Unit, onRoutines: () -> Unit, modifier: Modifier) {
+    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Text("FREAKY", color = White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+        Text("Seu treino. Suas regras.", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Text("Monte suas próprias rotinas e acompanhe sua evolução.", color = Muted, fontSize = 13.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Stat("ROTINAS", routineCount.toString(), "criadas", Modifier.weight(1f))
+            Stat("TREINOS", sessions.toString(), "concluídos", Modifier.weight(1f))
         }
-        item {
-            Section("RESUMO DA SEMANA")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stat("TREINOS", sessions.toString(), "concluídos", Modifier.weight(1f))
-                Stat("SEQUÊNCIA", if (sessions > 0) "1" else "0", "dias ativos", Modifier.weight(1f))
-                Stat("VOLUME", "—", "em breve", Modifier.weight(1f))
-            }
-        }
-        item {
-            Section("SEU PRÓXIMO TREINO")
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.fillMaxWidth().padding(17.dp)) {
-                    Text("SUGESTÃO DE TREINO", color = Red, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Text(routines[0].name, color = White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                    Text("4 exercícios • aproximadamente 50 min", color = Muted, fontSize = 11.sp)
-                    Spacer(Modifier.height(15.dp))
-                    Button({ begin(routines[0]) }, Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Red), shape = RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Começar treino", fontWeight = FontWeight.Bold)
-                    }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Icon(Icons.Filled.AddCircleOutline, null, tint = White, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.height(10.dp))
+                Text("Comece do seu jeito", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("Crie uma rotina, escolha os exercícios e configure séries, repetições e descanso.", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(14.dp))
+                Button(onCreate, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = White), shape = RoundedCornerShape(12.dp)) {
+                    Text("Criar minha rotina", color = Color.Black, fontWeight = FontWeight.Bold)
                 }
             }
         }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Section("SUAS FICHAS", Modifier.weight(1f))
-                TextButton(seeAll) { Text("Ver todas", color = Red); Icon(Icons.Filled.ChevronRight, null, tint = Red) }
-            }
+        OutlinedButton(onRoutines, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Filled.FitnessCenter, null); Spacer(Modifier.width(8.dp)); Text("Ver minhas rotinas")
         }
-        items(routines.take(3)) { r -> RoutineTile(r) { begin(r) } }
-        item { Text("Último treino: " + last, color = Muted, fontSize = 11.sp) }
+        Text("Último treino: $last", color = Muted, fontSize = 11.sp)
     }
-}
-
-@Composable
-private fun Section(title: String, modifier: Modifier = Modifier) {
-    Text(title, modifier.padding(bottom = 8.dp), color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
 }
 
 @Composable
 private fun Stat(label: String, value: String, caption: String, modifier: Modifier) {
     Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
-        Column(Modifier.padding(11.dp)) {
+        Column(Modifier.padding(13.dp)) {
             Text(label, color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(7.dp))
-            Text(value, color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Text(caption, color = Muted, fontSize = 10.sp)
         }
     }
 }
 
 @Composable
-private fun RoutineTile(r: Routine, onStart: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(15.dp)) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.FitnessCenter, null, tint = Red, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(12.dp))
+private fun RoutinesPage(routines: List<Routine>, onCreate: () -> Unit, onEdit: (Routine) -> Unit,
+    onDelete: (Routine) -> Unit, onStart: (Routine) -> Unit, modifier: Modifier) {
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(22.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(r.name, color = White, fontWeight = FontWeight.SemiBold)
-                Text(r.tag + " • " + r.exercises.size + " exercícios", color = Muted, fontSize = 10.sp)
+                Text("Minhas rotinas", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Crie e organize seus treinos.", color = Muted, fontSize = 12.sp)
             }
-            IconButton(onStart) { Icon(Icons.Filled.PlayArrow, "Iniciar", tint = Red) }
+            FilledIconButton(onCreate, colors = IconButtonDefaults.filledIconButtonColors(containerColor = White, contentColor = Color.Black)) {
+                Icon(Icons.Filled.Add, "Criar rotina")
+            }
         }
-    }
-}
-
-@Composable
-private fun RoutinesPage(begin: (Routine) -> Unit, modifier: Modifier) {
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 24.dp, bottom = 24.dp)) {
-        item {
-            Text("Seus treinos", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-            Text("Escolha uma ficha para começar.", color = Muted, fontSize = 13.sp)
-        }
-        items(routines) { r ->
-            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(17.dp)) {
-                Column(Modifier.fillMaxWidth().padding(15.dp)) {
-                    Text(r.tag, color = Red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text(r.name, color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    r.exercises.forEach { e ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                            Text(e.name, color = White, modifier = Modifier.weight(1f), fontSize = 12.sp)
-                            Text(e.sets.toString() + " × " + e.reps, color = Muted, fontSize = 11.sp)
+        Spacer(Modifier.height(14.dp))
+        if (routines.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.FitnessCenter, null, tint = Muted, modifier = Modifier.size(42.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Nenhuma rotina criada", color = White, fontWeight = FontWeight.Bold)
+                    Text("Toque no + para montar seu primeiro treino.", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Button(onCreate, colors = ButtonDefaults.buttonColors(containerColor = White)) { Text("Criar rotina", color = Color.Black) }
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(routines, key = { it.id }) { r ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(r.name, color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("${r.exercises.size} exercícios", color = Muted, fontSize = 11.sp)
+                                }
+                                IconButton(onClick = { onEdit(r) }) { Icon(Icons.Filled.Edit, "Editar", tint = White) }
+                                IconButton(onClick = { onDelete(r) }) { Icon(Icons.Filled.DeleteOutline, "Excluir", tint = Muted) }
+                            }
+                            r.exercises.take(4).forEach { Text("• ${it.name}  ·  ${it.sets} × ${it.reps}", color = Muted, fontSize = 11.sp) }
+                            if (r.exercises.size > 4) Text("+ ${r.exercises.size - 4} exercícios", color = Muted, fontSize = 10.sp)
+                            Spacer(Modifier.height(10.dp))
+                            Button(onClick = { onStart(r) }, enabled = r.exercises.isNotEmpty(),
+                                Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = White, disabledContainerColor = Color.DarkGray),
+                                shape = RoundedCornerShape(11.dp)) {
+                                Icon(Icons.Filled.PlayArrow, null, tint = Color.Black); Spacer(Modifier.width(5.dp))
+                                Text("Iniciar treino", color = Color.Black)
+                            }
                         }
-                    }
-                    Button({ begin(r) }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red), shape = RoundedCornerShape(11.dp)) {
-                        Icon(Icons.Filled.PlayArrow, null); Spacer(Modifier.width(5.dp)); Text("Iniciar ficha")
                     }
                 }
             }
@@ -190,41 +257,150 @@ private fun RoutinesPage(begin: (Routine) -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun WorkoutPage(r: Routine, done: Map<String, Int>, loads: Map<String, String>, reps: Map<String, String>,
-    onLoad: (String,String) -> Unit, onReps: (String,String) -> Unit, onDone: (Exercise) -> Unit, finish: () -> Unit, modifier: Modifier) {
-    val total = r.exercises.sumOf { it.sets }
-    val count = r.exercises.sumOf { done[it.name] ?: 0 }
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp)) {
-        item {
-            Text("TREINO EM ANDAMENTO", color = Red, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Text(r.name, color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            Text(count.toString() + " de " + total + " séries concluídas", color = Muted, fontSize = 12.sp)
-            LinearProgressIndicator(progress = { if (total == 0) 0f else count.toFloat() / total }, Modifier.fillMaxWidth().height(6.dp), color = Red, trackColor = Panel)
+private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onAdd: (Exercise) -> Unit,
+    onUpdate: (Exercise) -> Unit, onDelete: (String) -> Unit, onBack: () -> Unit, modifier: Modifier) {
+    var showExerciseDialog by remember { mutableStateOf(false) }
+    var selectedExercise by remember { mutableStateOf<Exercise?>(null) }
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.Filled.ArrowBack, "Voltar", tint = White) }
+            Text("Editar rotina", color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
-        items(r.exercises) { e ->
-            val n = done[e.name] ?: 0
+        OutlinedTextField(value = routine.name, onValueChange = onName, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Nome da rotina") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Exercícios", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { selectedExercise = null; showExerciseDialog = true }) {
+                Icon(Icons.Filled.Add, null, tint = White); Text("Adicionar", color = White)
+            }
+        }
+        if (routine.exercises.isEmpty()) {
+            Text("Ainda não há exercícios. Adicione um exercício para montar sua ficha.", color = Muted, fontSize = 12.sp)
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(routine.exercises, key = { it.id }) { e ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(e.name, color = White, fontWeight = FontWeight.SemiBold)
+                                Text("${e.muscle}  ·  ${e.sets} séries  ·  ${e.reps} reps  ·  descanso ${e.rest}s", color = Muted, fontSize = 10.sp)
+                            }
+                            IconButton(onClick = { selectedExercise = e; showExerciseDialog = true }) { Icon(Icons.Filled.Edit, "Editar exercício", tint = White) }
+                            IconButton(onClick = { onDelete(e.id) }) { Icon(Icons.Filled.DeleteOutline, "Remover exercício", tint = Muted) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showExerciseDialog) {
+        ExerciseDialog(initial = selectedExercise, onDismiss = { showExerciseDialog = false }, onSave = {
+            if (selectedExercise == null) onAdd(it) else onUpdate(it)
+            showExerciseDialog = false
+        })
+    }
+}
+
+@Composable
+private fun ExerciseDialog(initial: Exercise?, onDismiss: () -> Unit, onSave: (Exercise) -> Unit) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var muscle by remember { mutableStateOf(initial?.muscle ?: "") }
+    var sets by remember { mutableStateOf((initial?.sets ?: 3).toString()) }
+    var reps by remember { mutableStateOf(initial?.reps ?: "8–12") }
+    var rest by remember { mutableStateOf((initial?.rest ?: 90).toString()) }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Panel,
+        title = { Text(if (initial == null) "Criar exercício" else "Editar exercício", color = White) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Nome do exercício") }, singleLine = true)
+                OutlinedTextField(muscle, { muscle = it }, label = { Text("Grupo muscular") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    OutlinedTextField(sets, { sets = it.filter(Char::isDigit).take(2) }, Modifier.weight(1f), label = { Text("Séries") }, singleLine = true)
+                    OutlinedTextField(reps, { reps = it }, Modifier.weight(1.4f), label = { Text("Repetições") }, singleLine = true)
+                }
+                OutlinedTextField(rest, { rest = it.filter(Char::isDigit).take(4) }, label = { Text("Descanso (segundos)") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val nSets = sets.toIntOrNull() ?: 3
+                val nRest = rest.toIntOrNull() ?: 90
+                if (name.isNotBlank() && nSets in 1..30 && nRest in 0..3600 && reps.isNotBlank()) {
+                    onSave(Exercise(initial?.id ?: newId(), name.trim(), muscle.trim().ifBlank { "Geral" }, nSets, reps.trim(), nRest))
+                }
+            }) { Text("Salvar", color = White) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = Muted) } }
+    )
+}
+
+@Composable
+private fun WorkoutPage(routine: Routine, done: Map<String, Int>, loads: Map<String, String>, reps: Map<String, String>,
+    remaining: Int, running: Boolean, onLoad: (String,String) -> Unit, onReps: (String,String) -> Unit,
+    onComplete: (Exercise) -> Unit, onPause: () -> Unit, onSkip: () -> Unit, onAddTime: () -> Unit,
+    onFinish: () -> Unit, modifier: Modifier) {
+    var timerText by remember { mutableStateOf("") }
+    LaunchedEffect(remaining, running) {
+        if (running && remaining > 0) {
+            delay(1000)
+            timerText = "tick"
+        }
+    }
+    val total = routine.exercises.sumOf { it.sets }
+    val completed = routine.exercises.sumOf { done[it.id] ?: 0 }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(11.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp)) {
+        item {
+            Text("TREINO EM ANDAMENTO", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text(routine.name, color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text("$completed de $total séries concluídas", color = Muted, fontSize = 12.sp)
+            LinearProgressIndicator(progress = { if (total == 0) 0f else completed.toFloat() / total },
+                Modifier.fillMaxWidth().height(6.dp), color = White, trackColor = Panel)
+        }
+        if (remaining > 0) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("DESCANSO", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("%02d:%02d".format(remaining / 60, remaining % 60), color = White, fontSize = 42.sp, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onPause) { Text(if (running) "Pausar" else "Retomar", color = White) }
+                            OutlinedButton(onAddTime) { Text("+15s", color = White) }
+                            Button(onSkip, colors = ButtonDefaults.buttonColors(containerColor = White)) { Text("Pular", color = Color.Black) }
+                        }
+                    }
+                }
+            }
+        }
+        items(routine.exercises, key = { it.id }) { e ->
+            val n = done[e.id] ?: 0
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                    Text(e.muscle.uppercase(), color = Red, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(e.muscle.uppercase(), color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(e.name, color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text(e.sets.toString() + " séries • " + e.reps + " reps", color = Muted, fontSize = 10.sp)
+                    Text("${e.sets} séries · ${e.reps} reps · descanso ${e.rest}s", color = Muted, fontSize = 10.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(loads[e.name] ?: "", { onLoad(e.name, it) }, Modifier.weight(1f), singleLine = true, label = { Text("Carga kg") }, shape = RoundedCornerShape(10.dp))
-                        OutlinedTextField(reps[e.name] ?: e.reps.substringBefore("–"), { onReps(e.name, it) }, Modifier.weight(1f), singleLine = true, label = { Text("Repetições") }, shape = RoundedCornerShape(10.dp))
+                        OutlinedTextField(loads[e.id] ?: "", { onLoad(e.id, it) }, Modifier.weight(1f),
+                            singleLine = true, label = { Text("Carga kg") }, shape = RoundedCornerShape(10.dp))
+                        OutlinedTextField(reps[e.id] ?: e.reps, { onReps(e.id, it) }, Modifier.weight(1f),
+                            singleLine = true, label = { Text("Reps feitas") }, shape = RoundedCornerShape(10.dp))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Séries: " + n + "/" + e.sets, color = if (n == e.sets) Green else Muted, modifier = Modifier.weight(1f), fontSize = 12.sp)
-                        Button({ onDone(e) }, enabled = n < e.sets, colors = ButtonDefaults.buttonColors(containerColor = if (n == e.sets) Green else Red), shape = RoundedCornerShape(10.dp)) {
-                            Icon(Icons.Filled.Check, null); Spacer(Modifier.width(4.dp)); Text(if (n == e.sets) "Concluído" else "Concluir série")
+                        Text("Séries: $n/${e.sets}", color = Muted, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                        Button(onClick = { onComplete(e) }, enabled = n < e.sets,
+                            colors = ButtonDefaults.buttonColors(containerColor = White, disabledContainerColor = Color.DarkGray)) {
+                            Icon(Icons.Filled.Check, null, tint = Color.Black)
+                            Spacer(Modifier.width(4.dp)); Text(if (n == e.sets) "Concluído" else "Concluir série", color = Color.Black)
                         }
                     }
                 }
             }
         }
         item {
-            Button(finish, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = Green), shape = RoundedCornerShape(12.dp)) {
-                Text("Finalizar treino", color = Color.Black, fontWeight = FontWeight.Bold)
-            }
+            Button(onFinish, Modifier.fillMaxWidth().height(50.dp), colors = ButtonDefaults.buttonColors(containerColor = White),
+                shape = RoundedCornerShape(12.dp)) { Text("Finalizar treino", color = Color.Black, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -233,27 +409,12 @@ private fun WorkoutPage(r: Routine, done: Map<String, Int>, loads: Map<String, S
 private fun HistoryPage(sessions: Int, last: String, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Histórico", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Text("Acompanhe suas sessões e consistência.", color = Muted, fontSize = 13.sp)
+        Text("Acompanhe suas sessões.", color = Muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Stat("TREINOS", sessions.toString(), "finalizados", Modifier.weight(1f))
-            Stat("EVOLUÇÃO", "—", "em breve", Modifier.weight(1f))
+            Stat("ÚLTIMO", last.take(12), "treino", Modifier.weight(1f))
         }
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(15.dp)) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.BarChart, null, tint = Red, modifier = Modifier.size(28.dp))
-                Spacer(Modifier.width(12.dp))
-                Column { Text("Última sessão", color = Muted, fontSize = 11.sp); Text(last, color = White, fontWeight = FontWeight.SemiBold) }
-            }
-        }
-        if (sessions == 0) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.History, null, tint = Muted, modifier = Modifier.size(38.dp))
-                    Text("Seu histórico começa aqui", color = White, fontWeight = FontWeight.Bold)
-                    Text("Finalize um treino para registrar sua primeira sessão.", color = Muted, fontSize = 11.sp)
-                }
-            }
-        }
+        if (sessions == 0) Text("Seu histórico começa quando você finalizar o primeiro treino.", color = Muted, fontSize = 12.sp)
     }
 }
 
@@ -263,15 +424,15 @@ private fun ProfilePage(modifier: Modifier) {
         Text("Perfil", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(17.dp)) {
             Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.AccountCircle, null, tint = Red, modifier = Modifier.size(48.dp))
+                Icon(Icons.Filled.AccountCircle, null, tint = White, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.width(13.dp))
                 Column { Text("Atleta FREAKY", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Text("Seu espaço de evolução", color = Muted, fontSize = 12.sp) }
             }
         }
         ProfileRow("Unidade de carga", "Quilogramas (kg)")
         ProfileRow("Tema", "Escuro")
-        ProfileRow("Versão", "0.2.0")
-        Text("Mais opções e sincronização serão adicionadas nas próximas versões.", color = Muted, fontSize = 12.sp)
+        ProfileRow("Versão", "0.3.0")
+        Text("Suas rotinas são salvas neste aparelho.", color = Muted, fontSize = 12.sp)
     }
 }
 
