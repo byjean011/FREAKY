@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -47,7 +49,7 @@ val generateLauncherPhoto by tasks.registering {
     outputs.file(output)
     doLast {
         output.asFile.parentFile.mkdirs()
-        output.asFile.writeBytes(java.util.Base64.getDecoder().decode(encoded.asFile.readText().trim()))
+        output.asFile.writeBytes(Base64.getDecoder().decode(encoded.asFile.readText().trim()))
     }
 }
 tasks.named("preBuild").configure { dependsOn(generateLauncherPhoto) }
