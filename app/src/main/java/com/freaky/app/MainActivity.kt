@@ -1,6 +1,8 @@
 package com.freaky.app
 
 import android.content.Context
+import android.app.Activity
+import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -142,6 +144,7 @@ private fun FreakyApp() {
     }
     var tab by remember(uid) { mutableIntStateOf(0) }
     var editingRoutineId by remember(uid) { mutableStateOf<String?>(null) }
+    var lastBackPressed by remember(uid) { mutableLongStateOf(0L) }
     var editingRoutineDraft by remember(uid) { mutableStateOf<Routine?>(null) }
     var showCancelRoutineDialog by remember(uid) { mutableStateOf(false) }
     var activeRoutineId by remember(uid) { mutableStateOf<String?>(null) }
@@ -175,6 +178,16 @@ private fun FreakyApp() {
     }
 
     BackHandler(enabled = editingRoutineId != null) { showCancelRoutineDialog = true }
+
+    BackHandler(enabled = editingRoutineId == null) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressed < 2000L) {
+            (context as? Activity)?.finish()
+        } else {
+            lastBackPressed = now
+            Toast.makeText(context, "Pressione voltar novamente para sair", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = White, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg, bottomBar = {
