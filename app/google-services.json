@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "240870880779",
+    "project_id": "freaky-10d48",
+    "storage_bucket": "freaky-10d48.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:240870880779:android:d7853aa61adcdc05b9790e",
+        "android_client_info": {
+          "package_name": "com.freaky.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-mQ6ydVvfvibj13sq4rnUoW3h17-9Hv8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
