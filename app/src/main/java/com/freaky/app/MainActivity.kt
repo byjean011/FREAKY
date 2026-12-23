@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import androidx.compose.runtime.DisposableEffect
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,24 +38,27 @@ private data class Exercise(
 )
 private data class Routine(val id: String, val name: String, val exercises: List<Exercise>)
 
-private fun loadRoutines(context: Context): List<Routine> {
+private fun parseRoutines(raw: String): List<Routine> {
     return try {
-        val raw = context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).getString("routines", "[]") ?: "[]"
         val array = JSONArray(raw)
         (0 until array.length()).map { i ->
             val obj = array.getJSONObject(i)
             val exArray = obj.optJSONArray("exercises") ?: JSONArray()
             val exercises = (0 until exArray.length()).map { j ->
                 val e = exArray.getJSONObject(j)
-                Exercise(e.optString("id"), e.optString("name"), e.optString("muscle"),
-                    e.optInt("sets", 3), e.optString("reps", "8–12"), e.optInt("rest", 90))
+                Exercise(e.optString("id"), e.optString("name"), e.optString("muscle"), e.optInt("sets", 3), e.optString("reps", "8–12"), e.optInt("rest", 90))
             }
             Routine(obj.optString("id"), obj.optString("name"), exercises)
         }
     } catch (_: Exception) { emptyList() }
 }
 
-private fun saveRoutines(context: Context, routines: List<Routine>) {
+private fun loadRoutines(context: Context): List<Routine> {
+    val raw = context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).getString("routines", "[]") ?: "[]"
+    return parseRoutines(raw)
+}
+
+private fun routinesToJson(routines: List<Routine>): String {
     val array = JSONArray()
     routines.forEach { r ->
         val ex = JSONArray()
@@ -62,7 +68,12 @@ private fun saveRoutines(context: Context, routines: List<Routine>) {
         }
         array.put(JSONObject().put("id", r.id).put("name", r.name).put("exercises", ex))
     }
-    context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).edit().putString("routines", array.toString()).apply()
+    return array.toString()
+}
+
+private fun saveRoutines(context: Context, routines: List<Routine>) {
+    context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).edit()
+        .putString("routines", routinesToJson(routines)).apply()
 }
 
 private fun newId() = java.util.UUID.randomUUID().toString()
@@ -77,7 +88,36 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FreakyApp() {
     val context = LocalContext.current
+    val auth = remember { FirebaseAuth.getInstance() }
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { currentUser = it.currentUser }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+    if (currentUser == null) {
+        AuthPage(auth)
+        return
+    }
+    val uid = currentUser!!.uid
     val routines = remember { mutableStateListOf<Routine>().apply { addAll(loadRoutines(context)) } }
+    var cloudReady by remember(uid) { mutableStateOf(false) }
+    LaunchedEffect(uid) {
+        FirebaseFirestore.getInstance().collection("users").document(uid).get()
+            .addOnSuccessListener { document ->
+                val cloudJson = document.getString("routinesJson")
+                if (cloudJson != null) {
+                    routines.clear()
+                    routines.addAll(parseRoutines(cloudJson))
+                    saveRoutines(context, routines.toList())
+                } else {
+                    FirebaseFirestore.getInstance().collection("users").document(uid)
+                        .set(mapOf("routinesJson" to routinesToJson(routines.toList())))
+                }
+                cloudReady = true
+            }
+            .addOnFailureListener { cloudReady = true }
+    }
     var tab by remember { mutableIntStateOf(0) }
     var editingRoutineId by remember { mutableStateOf<String?>(null) }
     var activeRoutineId by remember { mutableStateOf<String?>(null) }
@@ -98,7 +138,11 @@ private fun FreakyApp() {
         }
     }
 
-    fun persist() = saveRoutines(context, routines.toList())
+    fun persist() {
+        saveRoutines(context, routines.toList())
+        if (cloudReady) FirebaseFirestore.getInstance().collection("users").document(uid)
+            .set(mapOf("routinesJson" to routinesToJson(routines.toList())), com.google.firebase.firestore.SetOptions.merge())
+    }
     fun replaceRoutine(updated: Routine) {
         val index = routines.indexOfFirst { it.id == updated.id }
         if (index >= 0) routines[index] = updated
@@ -163,7 +207,7 @@ private fun FreakyApp() {
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
                     2 -> HistoryPage(sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
-                    else -> ProfilePage(onBack = { tab = 0 }, modifier = Modifier.padding(padding))
+                    else -> ProfilePage(onBack = { tab = 0 }, onSignOut = { auth.signOut() }, modifier = Modifier.padding(padding))
                 }
             }
         }
@@ -429,7 +473,7 @@ private fun HistoryPage(sessions: Int, last: String, onBack: () -> Unit, modifie
 }
 
 @Composable
-private fun ProfilePage(onBack: () -> Unit, modifier: Modifier) {
+private fun ProfilePage(onBack: () -> Unit, onSignOut: () -> Unit, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
@@ -445,7 +489,10 @@ private fun ProfilePage(onBack: () -> Unit, modifier: Modifier) {
         ProfileRow("Unidade de carga", "Quilogramas (kg)")
         ProfileRow("Tema", "Escuro")
         ProfileRow("Versão", "0.3.0")
-        Text("Suas rotinas são salvas neste aparelho.", color = Muted, fontSize = 12.sp)
+        Text("Suas rotinas são sincronizadas com sua conta.", color = Muted, fontSize = 12.sp)
+        OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Filled.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sair da conta")
+        }
     }
 }
 
@@ -456,5 +503,85 @@ private fun ProfileRow(title: String, value: String) {
             Text(title, color = White, modifier = Modifier.weight(1f), fontSize = 13.sp)
             Text(value, color = Muted, fontSize = 11.sp)
         }
+    }
+}
+
+@Composable
+private fun AuthPage(auth: FirebaseAuth) {
+    var createAccount by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.Start) {
+        Text("FREAKY", color = White, fontSize = 15.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
+        Spacer(Modifier.height(22.dp))
+        Text(if (createAccount) "Crie sua conta." else "Entre na sua conta.", color = White, fontSize = 29.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Text(if (createAccount) "Salve suas rotinas e acompanhe sua evolução em qualquer aparelho."
+            else "Acesse suas rotinas e seus dados sincronizados.", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(25.dp))
+        if (createAccount) {
+            OutlinedTextField(displayName, { displayName = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Como quer ser chamado?") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+            Spacer(Modifier.height(10.dp))
+        }
+        OutlinedTextField(email, { email = it.trim() }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("E-mail") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(password, { password = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Senha (mínimo 6 caracteres)") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), shape = RoundedCornerShape(12.dp))
+        if (createAccount) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(confirmPassword, { confirmPassword = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Confirmar senha") }, singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), shape = RoundedCornerShape(12.dp))
+        }
+        if (message != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(message!!, color = Color(0xFFFF8A80), fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(18.dp))
+        Button(onClick = {
+            message = null
+            if (email.isBlank() || !email.contains("@") || password.length < 6) {
+                message = "Informe um e-mail válido e uma senha com pelo menos 6 caracteres."
+            } else if (createAccount && (displayName.isBlank() || password != confirmPassword)) {
+                message = "Preencha seu nome e confirme a mesma senha."
+            } else {
+                busy = true
+                val task = if (createAccount) auth.createUserWithEmailAndPassword(email, password)
+                    else auth.signInWithEmailAndPassword(email, password)
+                task.addOnCompleteListener { result ->
+                    busy = false
+                    if (result.isSuccessful) {
+                        val user = auth.currentUser
+                        if (createAccount && user != null) {
+                            FirebaseFirestore.getInstance().collection("users").document(user.uid)
+                                .set(mapOf("displayName" to displayName.trim(), "email" to email, "createdAt" to System.currentTimeMillis()))
+                        }
+                    } else {
+                        message = when (result.exception) {
+                            is com.google.firebase.auth.FirebaseAuthUserCollisionException -> "Este e-mail já está cadastrado. Faça login."
+                            is com.google.firebase.auth.FirebaseAuthInvalidCredentialsException -> "E-mail ou senha incorretos."
+                            is com.google.firebase.auth.FirebaseAuthWeakPasswordException -> "A senha precisa ter pelo menos 6 caracteres."
+                            else -> result.exception?.localizedMessage ?: "Não foi possível autenticar. Verifique sua conexão."
+                        }
+                    }
+                }
+            }
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = White, disabledContainerColor = Color.DarkGray),
+            shape = RoundedCornerShape(12.dp)) {
+            Text(if (busy) "Aguarde..." else if (createAccount) "Criar conta" else "Entrar", color = Color.Black, fontWeight = FontWeight.Bold)
+        }
+        TextButton(onClick = { createAccount = !createAccount; message = null }) {
+            Text(if (createAccount) "Já tem conta? Entrar" else "Não tem conta? Criar agora", color = White)
+        }
+        Text("Ao continuar, seus dados de treino serão associados à sua conta.", color = Muted, fontSize = 10.sp)
     }
 }
