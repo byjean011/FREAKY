@@ -134,6 +134,7 @@ private fun FreakyApp() {
                     onPause = { restRunning = !restRunning },
                     onSkip = { restRemaining = 0; restRunning = false },
                     onAddTime = { restRemaining = (restRemaining + 15).coerceAtMost(3600) },
+                    onBack = { activeRoutineId = null; restRunning = false; restRemaining = 0; tab = 1 },
                     onFinish = {
                         sessions++; lastWorkout = active.name; activeRoutineId = null
                         restRunning = false; restRemaining = 0; tab = 2
@@ -155,13 +156,14 @@ private fun FreakyApp() {
                             routines.add(r); persist(); editingRoutineId = r.id
                         },
                         onEdit = { editingRoutineId = it.id },
+                        onBack = { tab = 0 },
                         onDelete = { routines.removeAll { r -> r.id == it.id }; persist() },
                         onStart = {
                             activeRoutineId = it.id; completedSets = emptyMap(); loads = emptyMap(); repsDone = emptyMap()
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
-                    2 -> HistoryPage(sessions, lastWorkout, Modifier.padding(padding))
-                    else -> ProfilePage(Modifier.padding(padding))
+                    2 -> HistoryPage(sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
+                    else -> ProfilePage(onBack = { tab = 0 }, modifier = Modifier.padding(padding))
                 }
             }
         }
@@ -211,7 +213,7 @@ private fun Stat(label: String, value: String, caption: String, modifier: Modifi
 
 @Composable
 private fun RoutinesPage(routines: List<Routine>, onCreate: () -> Unit, onEdit: (Routine) -> Unit,
-    onDelete: (Routine) -> Unit, onStart: (Routine) -> Unit, modifier: Modifier) {
+    onDelete: (Routine) -> Unit, onStart: (Routine) -> Unit, onBack: () -> Unit, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(22.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -252,7 +254,7 @@ private fun RoutinesPage(routines: List<Routine>, onCreate: () -> Unit, onEdit: 
                             if (r.exercises.size > 4) Text("+ ${r.exercises.size - 4} exercícios", color = Muted, fontSize = 10.sp)
                             Spacer(Modifier.height(10.dp))
                             Button(onClick = { onStart(r) }, enabled = r.exercises.isNotEmpty(),
-                                Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = White, disabledContainerColor = Color.DarkGray),
+                                modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = White, disabledContainerColor = Color.DarkGray),
                                 shape = RoundedCornerShape(11.dp)) {
                                 Icon(Icons.Filled.PlayArrow, null, tint = Color.Black); Spacer(Modifier.width(5.dp))
                                 Text("Iniciar treino", color = Color.Black)
@@ -349,13 +351,16 @@ private fun ExerciseDialog(initial: Exercise?, onDismiss: () -> Unit, onSave: (E
 private fun WorkoutPage(routine: Routine, done: Map<String, Int>, loads: Map<String, String>, reps: Map<String, String>,
     remaining: Int, running: Boolean, onLoad: (String,String) -> Unit, onReps: (String,String) -> Unit,
     onComplete: (Exercise) -> Unit, onPause: () -> Unit, onSkip: () -> Unit, onAddTime: () -> Unit,
-    onFinish: () -> Unit, modifier: Modifier) {
+    onBack: () -> Unit, onFinish: () -> Unit, modifier: Modifier) {
     val total = routine.exercises.sumOf { it.sets }
     val completed = routine.exercises.sumOf { done[it.id] ?: 0 }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(11.dp),
         contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp)) {
         item {
-            Text("TREINO EM ANDAMENTO", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para rotinas", tint = White) }
+                Text("TREINO EM ANDAMENTO", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            }
             Text(routine.name, color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
             Text("$completed de $total séries concluídas", color = Muted, fontSize = 12.sp)
             LinearProgressIndicator(progress = { if (total == 0) 0f else completed.toFloat() / total },
@@ -408,9 +413,12 @@ private fun WorkoutPage(routine: Routine, done: Map<String, Int>, loads: Map<Str
 }
 
 @Composable
-private fun HistoryPage(sessions: Int, last: String, modifier: Modifier) {
+private fun HistoryPage(sessions: Int, last: String, onBack: () -> Unit, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Histórico", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
+            Text("Histórico", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        }
         Text("Acompanhe suas sessões.", color = Muted, fontSize = 13.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Stat("TREINOS", sessions.toString(), "finalizados", Modifier.weight(1f))
@@ -421,9 +429,12 @@ private fun HistoryPage(sessions: Int, last: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ProfilePage(modifier: Modifier) {
+private fun ProfilePage(onBack: () -> Unit, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        Text("Perfil", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
+            Text("Perfil", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(17.dp)) {
             Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.AccountCircle, null, tint = White, modifier = Modifier.size(48.dp))
