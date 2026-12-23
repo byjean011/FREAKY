@@ -89,6 +89,15 @@ private fun FreakyApp() {
     var restRemaining by remember { mutableIntStateOf(0) }
     var restRunning by remember { mutableStateOf(false) }
 
+    LaunchedEffect(restRunning, restRemaining) {
+        if (restRunning && restRemaining > 0) {
+            delay(1000)
+            restRemaining = (restRemaining - 1).coerceAtLeast(0)
+        } else if (restRemaining == 0) {
+            restRunning = false
+        }
+    }
+
     fun persist() = saveRoutines(context, routines.toList())
     fun replaceRoutine(updated: Routine) {
         val index = routines.indexOfFirst { it.id == updated.id }
@@ -341,13 +350,6 @@ private fun WorkoutPage(routine: Routine, done: Map<String, Int>, loads: Map<Str
     remaining: Int, running: Boolean, onLoad: (String,String) -> Unit, onReps: (String,String) -> Unit,
     onComplete: (Exercise) -> Unit, onPause: () -> Unit, onSkip: () -> Unit, onAddTime: () -> Unit,
     onFinish: () -> Unit, modifier: Modifier) {
-    var timerText by remember { mutableStateOf("") }
-    LaunchedEffect(remaining, running) {
-        if (running && remaining > 0) {
-            delay(1000)
-            timerText = "tick"
-        }
-    }
     val total = routine.exercises.sumOf { it.sets }
     val completed = routine.exercises.sumOf { done[it.id] ?: 0 }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(11.dp),
