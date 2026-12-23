@@ -53,8 +53,10 @@ private fun parseRoutines(raw: String): List<Routine> {
     } catch (_: Exception) { emptyList() }
 }
 
-private fun loadRoutines(context: Context): List<Routine> {
-    val raw = context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).getString("routines", "[]") ?: "[]"
+private fun userPrefs(context: Context, uid: String) = context.getSharedPreferences("freaky_data_$uid", Context.MODE_PRIVATE)
+
+private fun loadRoutines(context: Context, uid: String): List<Routine> {
+    val raw = userPrefs(context, uid).getString("routines", "[]") ?: "[]"
     return parseRoutines(raw)
 }
 
@@ -71,10 +73,13 @@ private fun routinesToJson(routines: List<Routine>): String {
     return array.toString()
 }
 
-private fun saveRoutines(context: Context, routines: List<Routine>) {
-    context.getSharedPreferences("freaky_data", Context.MODE_PRIVATE).edit()
-        .putString("routines", routinesToJson(routines)).apply()
+private fun saveRoutines(context: Context, uid: String, routines: List<Routine>) {
+    userPrefs(context, uid).edit().putString("routines", routinesToJson(routines)).apply()
 }
+private fun loadHistory(context: Context, uid: String): String = userPrefs(context, uid).getString("history", "[]") ?: "[]"
+private fun saveHistory(context: Context, uid: String, raw: String) { userPrefs(context, uid).edit().putString("history", raw).apply() }
+private fun historyCount(raw: String): Int = try { JSONArray(raw).length() } catch (_: Exception) { 0 }
+private fun lastHistoryName(raw: String): String = try { JSONArray(raw).let { if (it.length() == 0) "Nenhum treino registrado" else it.getJSONObject(it.length()-1).optString("routineName", "Treino") } } catch (_: Exception) { "Nenhum treino registrado" }
 
 private fun newId() = java.util.UUID.randomUUID().toString()
 
@@ -100,23 +105,35 @@ private fun FreakyApp() {
         return
     }
     val uid = currentUser!!.uid
-    val routines = remember { mutableStateListOf<Routine>().apply { addAll(loadRoutines(context)) } }
+    val routines = remember(uid) { mutableStateListOf<Routine>().apply { addAll(loadRoutines(context, uid)) } }
+    var historyRaw by remember(uid) { mutableStateOf(loadHistory(context, uid)) }
     var cloudReady by remember(uid) { mutableStateOf(false) }
+    var syncError by remember(uid) { mutableStateOf(false) }
     LaunchedEffect(uid) {
         FirebaseFirestore.getInstance().collection("users").document(uid).get()
             .addOnSuccessListener { document ->
                 val cloudJson = document.getString("routinesJson")
+                val cloudHistory = document.getString("historyJson")
                 if (cloudJson != null) {
                     routines.clear()
                     routines.addAll(parseRoutines(cloudJson))
-                    saveRoutines(context, routines.toList())
-                } else {
+                    saveRoutines(context, uid, routines.toList())
+                }
+                if (cloudHistory != null) {
+                    historyRaw = cloudHistory
+                    saveHistory(context, uid, historyRaw)
+                }
+                if (!document.exists() || cloudJson == null || cloudHistory == null) {
+                    val initial = mutableMapOf<String, Any>()
+                    if (!document.exists() || cloudJson == null) initial["routinesJson"] = routinesToJson(routines.toList())
+                    if (cloudHistory == null) initial["historyJson"] = historyRaw
                     FirebaseFirestore.getInstance().collection("users").document(uid)
-                        .set(mapOf("routinesJson" to routinesToJson(routines.toList())), com.google.firebase.firestore.SetOptions.merge())
+                        .set(initial, com.google.firebase.firestore.SetOptions.merge())
                 }
                 cloudReady = true
+                syncError = false
             }
-            .addOnFailureListener { cloudReady = true }
+            .addOnFailureListener { cloudReady = false; syncError = true }
     }
     var tab by remember { mutableIntStateOf(0) }
     var editingRoutineId by remember { mutableStateOf<String?>(null) }
@@ -124,8 +141,8 @@ private fun FreakyApp() {
     var completedSets by remember { mutableStateOf(mapOf<String, Int>()) }
     var loads by remember { mutableStateOf(mapOf<String, String>()) }
     var repsDone by remember { mutableStateOf(mapOf<String, String>()) }
-    var sessions by remember { mutableIntStateOf(0) }
-    var lastWorkout by remember { mutableStateOf("Nenhum treino registrado") }
+    val sessions = historyCount(historyRaw)
+    val lastWorkout = lastHistoryName(historyRaw)
     var restRemaining by remember { mutableIntStateOf(0) }
     var restRunning by remember { mutableStateOf(false) }
 
@@ -139,9 +156,10 @@ private fun FreakyApp() {
     }
 
     fun persist() {
-        saveRoutines(context, routines.toList())
+        saveRoutines(context, uid, routines.toList())
         if (cloudReady) FirebaseFirestore.getInstance().collection("users").document(uid)
             .set(mapOf("routinesJson" to routinesToJson(routines.toList())), com.google.firebase.firestore.SetOptions.merge())
+        else syncError = true
     }
     fun replaceRoutine(updated: Routine) {
         val index = routines.indexOfFirst { it.id == updated.id }
@@ -180,7 +198,22 @@ private fun FreakyApp() {
                     onAddTime = { restRemaining = (restRemaining + 15).coerceAtMost(3600) },
                     onBack = { activeRoutineId = null; restRunning = false; restRemaining = 0; tab = 1 },
                     onFinish = {
-                        sessions++; lastWorkout = active.name; activeRoutineId = null
+                        val entry = JSONObject().put("id", newId()).put("routineName", active.name)
+                            .put("finishedAt", System.currentTimeMillis())
+                        val exerciseResults = JSONArray()
+                        active.exercises.forEach { exercise ->
+                            exerciseResults.put(JSONObject().put("exerciseId", exercise.id).put("name", exercise.name)
+                                .put("setsCompleted", completedSets[exercise.id] ?: 0)
+                                .put("loadKg", loads[exercise.id] ?: "").put("reps", repsDone[exercise.id] ?: exercise.reps))
+                        }
+                        entry.put("exercises", exerciseResults)
+                        val updatedHistory = JSONArray(historyRaw).put(entry).toString()
+                        historyRaw = updatedHistory
+                        saveHistory(context, uid, updatedHistory)
+                        if (cloudReady) FirebaseFirestore.getInstance().collection("users").document(uid)
+                            .set(mapOf("historyJson" to updatedHistory), com.google.firebase.firestore.SetOptions.merge())
+                        else syncError = true
+                        activeRoutineId = null
                         restRunning = false; restRemaining = 0; tab = 2
                     }, modifier = Modifier.padding(padding))
                 editing != null -> RoutineEditorPage(editing,
@@ -207,7 +240,7 @@ private fun FreakyApp() {
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
                     2 -> HistoryPage(sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
-                    else -> ProfilePage(onBack = { tab = 0 }, onSignOut = { auth.signOut() }, modifier = Modifier.padding(padding))
+                    else -> ProfilePage(onBack = { tab = 0 }, onSignOut = { auth.signOut() }, syncError = syncError, modifier = Modifier.padding(padding))
                 }
             }
         }
@@ -473,7 +506,7 @@ private fun HistoryPage(sessions: Int, last: String, onBack: () -> Unit, modifie
 }
 
 @Composable
-private fun ProfilePage(onBack: () -> Unit, onSignOut: () -> Unit, modifier: Modifier) {
+private fun ProfilePage(onBack: () -> Unit, onSignOut: () -> Unit, syncError: Boolean, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
@@ -489,7 +522,8 @@ private fun ProfilePage(onBack: () -> Unit, onSignOut: () -> Unit, modifier: Mod
         ProfileRow("Unidade de carga", "Quilogramas (kg)")
         ProfileRow("Tema", "Escuro")
         ProfileRow("Versão", "0.3.0")
-        Text("Suas rotinas são sincronizadas com sua conta.", color = Muted, fontSize = 12.sp)
+        Text(if (syncError) "Sincronização pendente. Verifique sua conexão e tente novamente ao reabrir o app."
+            else "Rotinas e histórico vinculados à sua conta.", color = if (syncError) Color(0xFFFFB74D) else Muted, fontSize = 12.sp)
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
             Icon(Icons.Filled.Logout, null); Spacer(Modifier.width(8.dp)); Text("Sair da conta")
         }
