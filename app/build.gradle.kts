@@ -37,3 +37,17 @@ dependencies {
     implementation("com.google.firebase:firebase-storage")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
+
+
+// Generate the launcher photo resource from the committed Base64 source asset.
+val generateLauncherPhoto by tasks.registering {
+    val encoded = layout.projectDirectory.file("src/main/icon/freaky-icon.jpg.b64")
+    val output = layout.projectDirectory.file("src/main/res/drawable-nodpi/ic_launcher_photo.jpg")
+    inputs.file(encoded)
+    outputs.file(output)
+    doLast {
+        output.asFile.parentFile.mkdirs()
+        output.asFile.writeBytes(java.util.Base64.getDecoder().decode(encoded.asFile.readText().trim()))
+    }
+}
+tasks.named("preBuild").configure { dependsOn(generateLauncherPhoto) }
