@@ -108,7 +108,7 @@ internal fun AdvancedWorkoutPage(
 
     val elapsedSecondsState = remember(routine.id) { mutableIntStateOf(0) }
     var timerRunning by remember(routine.id) { mutableStateOf(true) }
-    var restRemaining by remember(routine.id) { mutableIntStateOf(0) }
+    val restRemainingState = remember(routine.id) { mutableIntStateOf(0) }
     var restRunning by remember(routine.id) { mutableStateOf(false) }
     var showFinishDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
@@ -122,13 +122,12 @@ internal fun AdvancedWorkoutPage(
             elapsedSecondsState.intValue += 1
         }
     }
-    LaunchedEffect(restRunning, restRemaining) {
-        if (restRunning && restRemaining > 0) {
+    LaunchedEffect(restRunning) {
+        while (restRunning && restRemainingState.intValue > 0) {
             delay(1000)
-            restRemaining = (restRemaining - 1).coerceAtLeast(0)
-        } else if (restRemaining == 0) {
-            restRunning = false
+            restRemainingState.intValue = (restRemainingState.intValue - 1).coerceAtLeast(0)
         }
+        if (restRemainingState.intValue == 0) restRunning = false
     }
     BackHandler(enabled = !showExercisePicker && !showFinishDialog && !showExitDialog) {
         // O botão Voltar do Android retorna diretamente à tela anterior.
@@ -659,52 +658,12 @@ internal fun AdvancedWorkoutPage(
             }
         }
 
-        if (restRemaining > 0) {
-            Surface(
-                color = WorkoutPanel,
-                border = BorderStroke(1.dp, WorkoutBorder),
-                shadowElevation = 8.dp
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Filled.Timer, null, tint = WorkoutAccent, modifier = Modifier.size(17.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("DESCANSO", color = WorkoutMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "%02d:%02d".format(restRemaining / 60, restRemaining % 60),
-                            color = WorkoutText,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    TextButton(
-                        onClick = { restRemaining = (restRemaining - 15).coerceAtLeast(0) },
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("−15", color = WorkoutMuted, fontSize = 10.sp) }
-                    IconButton(
-                        onClick = { restRunning = !restRunning },
-                        modifier = Modifier.size(31.dp)
-                    ) {
-                        Icon(
-                            if (restRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = "Pausar ou retomar descanso",
-                            tint = WorkoutAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    TextButton(
-                        onClick = { restRemaining = (restRemaining + 15).coerceAtMost(3600) },
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) { Text("+15", color = WorkoutMuted, fontSize = 10.sp) }
-                    IconButton(onClick = { restRemaining = 0; restRunning = false }, modifier = Modifier.size(31.dp)) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Pular descanso", tint = WorkoutAccent)
-                    }
-                }
-            }
-        }
+        WorkoutRestPanel(
+            remainingState = restRemainingState,
+            running = restRunning,
+            onRunningChange = { restRunning = it },
+            onSkip = { restRemainingState.intValue = 0; restRunning = false }
+        )
     }
 
     if (showExercisePicker) {
@@ -872,6 +831,33 @@ internal fun AdvancedWorkoutPage(
     }
 }
 
+
+
+@Composable
+private fun WorkoutRestPanel(
+    remainingState: androidx.compose.runtime.MutableIntState,
+    running: Boolean,
+    onRunningChange: (Boolean) -> Unit,
+    onSkip: () -> Unit
+) {
+    val remaining = remainingState.intValue
+    if (remaining <= 0) return
+    Surface(color = WorkoutPanel, border = BorderStroke(1.dp, WorkoutBorder), shadowElevation = 8.dp) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Filled.Timer, null, tint = WorkoutAccent, modifier = Modifier.size(17.dp))
+            Column(Modifier.weight(1f)) {
+                Text("DESCANSO", color = WorkoutMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("%02d:%02d".format(remaining / 60, remaining % 60), color = WorkoutText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+            TextButton(onClick = { remainingState.intValue = (remainingState.intValue - 15).coerceAtLeast(0) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("−15", color = WorkoutMuted, fontSize = 10.sp) }
+            IconButton(onClick = { onRunningChange(!running) }, modifier = Modifier.size(31.dp)) {
+                Icon(if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = "Pausar ou retomar descanso", tint = WorkoutAccent, modifier = Modifier.size(18.dp))
+            }
+            TextButton(onClick = { remainingState.intValue = (remainingState.intValue + 15).coerceAtMost(3600) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("+15", color = WorkoutMuted, fontSize = 10.sp) }
+            IconButton(onClick = onSkip, modifier = Modifier.size(31.dp)) { Icon(Icons.Filled.SkipNext, contentDescription = "Pular descanso", tint = WorkoutAccent) }
+        }
+    }
+}
 
 @Composable
 private fun WorkoutElapsedText(
