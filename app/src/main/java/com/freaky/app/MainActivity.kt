@@ -207,28 +207,11 @@ private fun FreakyApp() {
             val active = routines.firstOrNull { it.id == activeRoutineId }
             val editing = editingRoutineDraft
             when {
-                active != null -> WorkoutPage(active, completedSets, loads, repsDone, restRemaining, restRunning,
-                    onLoad = { k,v -> loads = loads + (k to v) },
-                    onReps = { k,v -> repsDone = repsDone + (k to v) },
-                    onComplete = { e ->
-                        val n = ((completedSets[e.id] ?: 0) + 1).coerceAtMost(e.sets)
-                        completedSets = completedSets + (e.id to n)
-                        if (n < e.sets) { restRemaining = e.rest; restRunning = true }
-                    },
-                    onPause = { restRunning = !restRunning },
-                    onSkip = { restRemaining = 0; restRunning = false },
-                    onAddTime = { restRemaining = (restRemaining + 15).coerceAtMost(3600) },
+                active != null -> AdvancedWorkoutPage(
+                    routine = active,
+                    historyRaw = historyRaw,
                     onBack = { activeRoutineId = null; restRunning = false; restRemaining = 0; tab = 1 },
-                    onFinish = {
-                        val entry = JSONObject().put("id", newId()).put("routineName", active.name)
-                            .put("finishedAt", System.currentTimeMillis())
-                        val exerciseResults = JSONArray()
-                        active.exercises.forEach { exercise ->
-                            exerciseResults.put(JSONObject().put("exerciseId", exercise.id).put("name", exercise.name)
-                                .put("setsCompleted", completedSets[exercise.id] ?: 0)
-                                .put("loadKg", loads[exercise.id] ?: "").put("reps", repsDone[exercise.id] ?: exercise.reps))
-                        }
-                        entry.put("exercises", exerciseResults)
+                    onFinish = { entry ->
                         val updatedHistory = JSONArray(historyRaw).put(entry).toString()
                         historyRaw = updatedHistory
                         saveHistory(context, uid, updatedHistory)
@@ -236,8 +219,12 @@ private fun FreakyApp() {
                             .set(mapOf("historyJson" to updatedHistory), com.google.firebase.firestore.SetOptions.merge())
                         else syncError = true
                         activeRoutineId = null
-                        restRunning = false; restRemaining = 0; tab = 2
-                    }, modifier = Modifier.padding(padding))
+                        restRunning = false
+                        restRemaining = 0
+                        tab = 2
+                    },
+                    modifier = Modifier.padding(padding)
+                )
                 editing != null -> RoutineEditorPage(editing,
                     onName = { editingRoutineDraft = editing.copy(name = it) },
                     onAdd = { exercise -> editingRoutineDraft = editing.copy(exercises = editing.exercises + exercise) },
