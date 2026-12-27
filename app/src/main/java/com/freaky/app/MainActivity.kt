@@ -148,6 +148,8 @@ private fun FreakyApp() {
     var editingRoutineDraft by remember(uid) { mutableStateOf<Routine?>(null) }
     var showCancelRoutineDialog by remember(uid) { mutableStateOf(false) }
     var activeRoutineId by remember(uid) { mutableStateOf<String?>(null) }
+    var showExerciseLibrary by remember(uid) { mutableStateOf(false) }
+    var libraryForRoutine by remember(uid) { mutableStateOf(false) }
     var completedSets by remember(uid) { mutableStateOf(mapOf<String, Int>()) }
     var loads by remember(uid) { mutableStateOf(mapOf<String, String>()) }
     var repsDone by remember(uid) { mutableStateOf(mapOf<String, String>()) }
@@ -177,7 +179,7 @@ private fun FreakyApp() {
         persist()
     }
 
-    BackHandler(enabled = editingRoutineId != null) { showCancelRoutineDialog = true }
+    BackHandler(enabled = editingRoutineId != null && !showExerciseLibrary) { showCancelRoutineDialog = true }
 
     BackHandler(enabled = editingRoutineId == null) {
         val now = System.currentTimeMillis()
@@ -191,10 +193,10 @@ private fun FreakyApp() {
 
     MaterialTheme(colorScheme = darkColorScheme(primary = White, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg, bottomBar = {
-            if (activeRoutineId == null && editingRoutineId == null) {
+            if (activeRoutineId == null && editingRoutineId == null && !showExerciseLibrary) {
                 NavigationBar(containerColor = Panel) {
-                    val names = listOf("Início", "Rotinas", "Histórico", "Perfil")
-                    val icons = listOf(Icons.Filled.Home, Icons.Filled.FitnessCenter, Icons.Filled.History, Icons.Filled.Person)
+                    val names = listOf("Início", "Rotinas", "Histórico", "Perfil", "Biblioteca")
+                    val icons = listOf(Icons.Filled.Home, Icons.Filled.FitnessCenter, Icons.Filled.History, Icons.Filled.Person, Icons.Filled.Search)
                     names.forEachIndexed { i, name ->
                         NavigationBarItem(selected = tab == i, onClick = { tab = i },
                             icon = { Icon(icons[i], null) }, label = { Text(name) },
@@ -207,6 +209,16 @@ private fun FreakyApp() {
             val active = routines.firstOrNull { it.id == activeRoutineId }
             val editing = editingRoutineDraft
             when {
+                showExerciseLibrary -> ExerciseLibraryPage(canAdd = libraryForRoutine, onBack = { showExerciseLibrary = false; libraryForRoutine = false }, onSelect = { item ->
+                    val draft = editingRoutineDraft
+                    if (draft != null && draft.exercises.none { it.name.equals(item.name, ignoreCase = true) }) {
+                        editingRoutineDraft = draft.copy(exercises = draft.exercises + Exercise(newId(), item.name, item.muscle, 3, "8–12", 90))
+                    } else if (draft != null) {
+                        Toast.makeText(context, "Esse exercício já está na rotina.", Toast.LENGTH_SHORT).show()
+                    }
+                    showExerciseLibrary = false
+                    libraryForRoutine = false
+                }, modifier = Modifier.padding(padding))
                 active != null -> AdvancedWorkoutPage(
                     routine = active,
                     historyRaw = historyRaw,
@@ -227,6 +239,7 @@ private fun FreakyApp() {
                 )
                 editing != null -> RoutineEditorPage(editing,
                     onName = { editingRoutineDraft = editing.copy(name = it) },
+                    onOpenLibrary = { libraryForRoutine = true; showExerciseLibrary = true },
                     onAdd = { exercise -> editingRoutineDraft = editing.copy(exercises = editing.exercises + exercise) },
                     onUpdate = { exercise -> editingRoutineDraft = editing.copy(exercises = editing.exercises.map { if (it.id == exercise.id) exercise else it }) },
                     onDelete = { id -> editingRoutineDraft = editing.copy(exercises = editing.exercises.filterNot { it.id == id }) },
@@ -239,7 +252,7 @@ private fun FreakyApp() {
                         editingRoutineDraft = null
                     }, modifier = Modifier.padding(padding))
                 else -> when (tab) {
-                    0 -> HomePage(routines.size, sessions, lastWorkout, onCreate = {
+                    0 -> HomePage(routines.size, sessions, lastWorkout, onLibrary = { tab = 4 }, onCreate = {
                         val r = Routine(newId(), "Minha rotina", emptyList())
                         editingRoutineId = r.id; editingRoutineDraft = r
                     }, onRoutines = { tab = 1 }, modifier = Modifier.padding(padding))
@@ -256,7 +269,7 @@ private fun FreakyApp() {
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
                     2 -> HistoryPage(historyRaw, sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
-                    else -> ProfilePage(
+                    3 -> ProfilePage(
                         displayName = profileName, email = currentUser?.email.orEmpty(), bio = profileBio,
                         onSave = { name, bio ->
                             profileName = name
@@ -268,6 +281,7 @@ private fun FreakyApp() {
                         onBack = { tab = 0 }, onSignOut = { auth.signOut() }, syncError = syncError,
                         modifier = Modifier.padding(padding)
                     )
+                    4 -> ExerciseLibraryPage(canAdd = false, onBack = { tab = 0 }, onSelect = {}, modifier = Modifier.padding(padding))
                 }
             }
         }
@@ -292,7 +306,7 @@ private fun FreakyApp() {
 }
 
 @Composable
-private fun HomePage(routineCount: Int, sessions: Int, last: String, onCreate: () -> Unit, onRoutines: () -> Unit, modifier: Modifier) {
+private fun HomePage(routineCount: Int, sessions: Int, last: String, onLibrary: () -> Unit, onCreate: () -> Unit, onRoutines: () -> Unit, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Spacer(Modifier.height(8.dp))
         Text("FREAKY", color = White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
@@ -316,6 +330,9 @@ private fun HomePage(routineCount: Int, sessions: Int, last: String, onCreate: (
         }
         OutlinedButton(onRoutines, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
             Icon(Icons.Filled.FitnessCenter, null); Spacer(Modifier.width(8.dp)); Text("Ver minhas rotinas")
+        }
+        OutlinedButton(onLibrary, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Filled.Search, null); Spacer(Modifier.width(8.dp)); Text("Abrir biblioteca de exercícios")
         }
         Text("Último treino: $last", color = Muted, fontSize = 11.sp)
     }
@@ -389,7 +406,7 @@ private fun RoutinesPage(routines: List<Routine>, onCreate: () -> Unit, onEdit: 
 }
 
 @Composable
-private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onAdd: (Exercise) -> Unit,
+private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onOpenLibrary: () -> Unit, onAdd: (Exercise) -> Unit,
     onUpdate: (Exercise) -> Unit, onDelete: (String) -> Unit, onBack: () -> Unit, onSave: () -> Unit, modifier: Modifier) {
     var showExerciseDialog by remember { mutableStateOf(false) }
     var selectedExercise by remember { mutableStateOf<Exercise?>(null) }
@@ -404,7 +421,7 @@ private fun RoutineEditorPage(routine: Routine, onName: (String) -> Unit, onAdd:
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Exercícios", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { selectedExercise = null; showExerciseDialog = true }) {
+            TextButton(onClick = onOpenLibrary) {
                 Icon(Icons.Filled.Add, null, tint = White); Text("Adicionar", color = White)
             }
         }
@@ -448,40 +465,10 @@ private fun ExerciseDialog(initial: Exercise?, onDismiss: () -> Unit, onSave: (E
     var sets by remember { mutableStateOf((initial?.sets ?: 3).toString()) }
     var reps by remember { mutableStateOf(initial?.reps ?: "8–12") }
     var rest by remember { mutableStateOf((initial?.rest ?: 90).toString()) }
-    var showCatalog by remember { mutableStateOf(false) }
-    val catalog = listOf(
-        "Supino reto" to "Peitoral", "Supino inclinado com halteres" to "Peitoral",
-        "Crucifixo" to "Peitoral", "Puxada alta" to "Costas", "Remada baixa" to "Costas",
-        "Remada curvada" to "Costas", "Desenvolvimento" to "Ombros", "Elevação lateral" to "Ombros",
-        "Rosca direta" to "Bíceps", "Rosca martelo" to "Bíceps", "Tríceps na polia" to "Tríceps",
-        "Agachamento livre" to "Quadríceps", "Leg press" to "Quadríceps", "Cadeira extensora" to "Quadríceps",
-        "Mesa flexora" to "Posterior de coxa", "Levantamento terra romeno" to "Posterior de coxa",
-        "Panturrilha em pé" to "Panturrilhas", "Prancha" to "Abdômen"
-    )
     AlertDialog(onDismissRequest = onDismiss, containerColor = Panel,
         title = { Text(if (initial == null) "Adicionar exercício" else "Editar exercício", color = White) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showCatalog = !showCatalog }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.Search, null); Spacer(Modifier.width(6.dp))
-                    Text(if (showCatalog) "Ocultar biblioteca" else "Escolher da biblioteca")
-                }
-                if (showCatalog) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 170.dp)) {
-                        items(catalog) { item ->
-                            TextButton(onClick = {
-                                name = item.first
-                                muscle = item.second
-                                showCatalog = false
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(item.first, color = White)
-                                    Text(item.second, color = Muted, fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
-                }
                 OutlinedTextField(name, { name = it }, label = { Text("Nome do exercício") }, singleLine = true)
                 OutlinedTextField(muscle, { muscle = it }, label = { Text("Grupo muscular") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
