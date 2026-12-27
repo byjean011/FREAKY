@@ -1,33 +1,90 @@
 package com.freaky.app
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+
+private val WorkoutBg = Color(0xFF090B0F)
+private val WorkoutPanel = Color(0xFF141922)
+private val WorkoutRaised = Color(0xFF202938)
+private val WorkoutBorder = Color(0xFF2B3544)
+private val WorkoutText = Color(0xFFF4F6FA)
+private val WorkoutMuted = Color(0xFF929BAA)
+private val WorkoutAccent = Color(0xFF3987F7)
+private val WorkoutSuccess = Color(0xFF245C3B)
+private val WorkoutWarmup = Color(0xFFE5B94F)
+private val WorkoutFailure = Color(0xFFE17B74)
 
 private data class WorkoutSetLog(
     val loadKg: String = "",
     val reps: String = "",
     val rir: String = "",
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val setType: String = "normal"
 )
+
+private fun formatWorkoutTime(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    val hours = safe / 3600
+    val minutes = (safe % 3600) / 60
+    val remaining = safe % 60
+    return if (hours > 0) "%02d:%02d:%02d".format(hours, minutes, remaining)
+    else "%02d:%02d".format(minutes, remaining)
+}
+
+private fun formatRestTime(seconds: Int): String {
+    if (seconds <= 0) return "Desativado"
+    val minutes = seconds / 60
+    val remaining = seconds % 60
+    return when {
+        minutes == 0 -> seconds.toString() + "s"
+        remaining == 0 -> minutes.toString() + "min"
+        else -> minutes.toString() + "min " + remaining + "s"
+    }
+}
 
 @Composable
 internal fun AdvancedWorkoutPage(
@@ -37,35 +94,57 @@ internal fun AdvancedWorkoutPage(
     onBack: () -> Unit,
     onFinish: (JSONObject) -> Unit
 ) {
+    val sessionExercises = remember(routine.id) {
+        mutableStateListOf<Exercise>().apply { addAll(routine.exercises) }
+    }
+    val setCounts = remember(routine.id) {
+        mutableStateMapOf<String, Int>().apply {
+            routine.exercises.forEach { this[it.id] = it.sets }
+        }
+    }
     val setLogs = remember(routine.id) { mutableStateMapOf<String, WorkoutSetLog>() }
-    var restRemaining by remember { mutableIntStateOf(0) }
-    var restRunning by remember { mutableStateOf(false) }
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    val exerciseNotes = remember(routine.id) { mutableStateMapOf<String, String>() }
+    val restDurations = remember(routine.id) { mutableStateMapOf<String, Int>() }
+
+    val elapsedSecondsState = remember(routine.id) { mutableIntStateOf(0) }
+    var timerRunning by remember(routine.id) { mutableStateOf(true) }
+    val restRemainingState = remember(routine.id) { mutableIntStateOf(0) }
+    var restRunning by remember(routine.id) { mutableStateOf(false) }
     var showFinishDialog by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
+    var showExercisePicker by remember { mutableStateOf(false) }
+    var librarySearch by remember { mutableStateOf("") }
+    var libraryCategory by remember { mutableStateOf("Todos") }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(timerRunning) {
+        while (timerRunning) {
             delay(1000)
-            elapsedSeconds += 1
+            elapsedSecondsState.intValue += 1
         }
     }
-    LaunchedEffect(restRunning, restRemaining) {
-        if (restRunning && restRemaining > 0) {
+    LaunchedEffect(restRunning) {
+        while (restRunning && restRemainingState.intValue > 0) {
             delay(1000)
-            restRemaining = (restRemaining - 1).coerceAtLeast(0)
-        } else if (restRemaining == 0) {
-            restRunning = false
+            restRemainingState.intValue = (restRemainingState.intValue - 1).coerceAtLeast(0)
         }
+        if (restRemainingState.intValue == 0) restRunning = false
+    }
+    BackHandler(enabled = !showExercisePicker && !showFinishDialog && !showExitDialog) {
+        // O botão Voltar do Android retorna diretamente à tela anterior.
+        // O botão de seta da interface continua oferecendo a confirmação de descarte.
+        timerRunning = false
+        restRunning = false
+        onBack()
     }
 
-    val totalSets = routine.exercises.sumOf { it.sets }
+    val totalSets = sessionExercises.sumOf { setCounts[it.id] ?: it.sets }
     val completedSets = setLogs.values.count { it.completed }
     val completedVolume = setLogs.values.filter { it.completed }.sumOf {
         val kg = it.loadKg.replace(",", ".").toDoubleOrNull() ?: 0.0
         val reps = it.reps.toIntOrNull() ?: 0
         kg * reps
     }
+    val progress = if (totalSets == 0) 0f else (completedSets.toFloat() / totalSets).coerceIn(0f, 1f)
 
     fun previousExercise(exercise: Exercise): JSONObject? {
         return try {
@@ -75,11 +154,37 @@ internal fun AdvancedWorkoutPage(
                 for (j in 0 until exercises.length()) {
                     val item = exercises.optJSONObject(j) ?: continue
                     if (item.optString("exerciseId") == exercise.id ||
-                        item.optString("name").equals(exercise.name, ignoreCase = true)) return item
+                        item.optString("name").equals(exercise.name, ignoreCase = true)
+                    ) return item
                 }
             }
             null
-        } catch (_: Exception) { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun removeWorkoutSet(exerciseId: String, index: Int, count: Int) {
+        if (count <= 1) return
+        val saved = (0 until count).mapNotNull { oldIndex ->
+            if (oldIndex == index) null
+            else setLogs[exerciseId + ":" + oldIndex]?.let { Pair(oldIndex, it) }
+        }
+        for (oldIndex in 0 until count) setLogs.remove(exerciseId + ":" + oldIndex)
+        setCounts[exerciseId] = count - 1
+        saved.forEach { (oldIndex, log) ->
+            val newIndex = if (oldIndex > index) oldIndex - 1 else oldIndex
+            setLogs[exerciseId + ":" + newIndex] = log
+        }
+    }
+
+    fun removeWorkoutExercise(exercise: Exercise) {
+        val count = setCounts[exercise.id] ?: exercise.sets
+        for (index in 0 until count) setLogs.remove(exercise.id + ":" + index)
+        setCounts.remove(exercise.id)
+        exerciseNotes.remove(exercise.id)
+        restDurations.remove(exercise.id)
+        sessionExercises.removeAll { it.id == exercise.id }
     }
 
     fun finishWorkout() {
@@ -87,206 +192,759 @@ internal fun AdvancedWorkoutPage(
             .put("id", java.util.UUID.randomUUID().toString())
             .put("routineName", routine.name)
             .put("finishedAt", System.currentTimeMillis())
-            .put("durationSeconds", elapsedSeconds)
+            .put("durationSeconds", elapsedSecondsState.intValue)
             .put("completedSets", completedSets)
             .put("totalSets", totalSets)
             .put("volumeKg", completedVolume)
+
         val exerciseResults = JSONArray()
-        routine.exercises.forEach { exercise ->
+        sessionExercises.forEach { exercise ->
+            val count = setCounts[exercise.id] ?: exercise.sets
             val setsArray = JSONArray()
-            for (index in 0 until exercise.sets) {
-                val log = setLogs["${exercise.id}:$index"] ?: WorkoutSetLog(reps = exercise.reps)
-                setsArray.put(JSONObject()
-                    .put("setNumber", index + 1)
-                    .put("loadKg", log.loadKg)
-                    .put("reps", log.reps)
-                    .put("rir", log.rir)
-                    .put("completed", log.completed))
+            for (index in 0 until count) {
+                val key = exercise.id + ":" + index
+                val oldSet = setLogs[key] ?: WorkoutSetLog()
+                setsArray.put(
+                    JSONObject()
+                        .put("setNumber", index + 1)
+                        .put("loadKg", oldSet.loadKg)
+                        .put("reps", oldSet.reps)
+                        .put("rir", oldSet.rir)
+                        .put("setType", oldSet.setType)
+                        .put("completed", oldSet.completed)
+                )
             }
-            exerciseResults.put(JSONObject()
-                .put("exerciseId", exercise.id)
-                .put("name", exercise.name)
-                .put("setsCompleted", (0 until exercise.sets).count {
-                    setLogs["${exercise.id}:$it"]?.completed == true
-                })
-                .put("sets", setsArray))
+            exerciseResults.put(
+                JSONObject()
+                    .put("exerciseId", exercise.id)
+                    .put("name", exercise.name)
+                    .put("setsCompleted", (0 until count).count {
+                        setLogs[exercise.id + ":" + it]?.completed == true
+                    })
+                    .put("setCount", count)
+                    .put("restSeconds", restDurations[exercise.id] ?: exercise.rest)
+                    .put("note", exerciseNotes[exercise.id].orEmpty())
+                    .put("sets", setsArray)
+            )
         }
         entry.put("exercises", exerciseResults)
         onFinish(entry)
     }
 
-    LazyColumn(
-        modifier.fillMaxSize().padding(horizontal = 15.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(WorkoutBg)
     ) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showExitDialog = true }) {
-                    Icon(Icons.Filled.ArrowBack, "Sair do treino", tint = Color.White)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("TREINO EM ANDAMENTO", color = Color(0xFF999999), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text(routine.name, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                }
-                Text("%02d:%02d".format(elapsedSeconds / 3600, (elapsedSeconds % 3600) / 60),
-                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(WorkoutBg)
+                .padding(start = 7.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { showExitDialog = true },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "Descartar ou sair", tint = WorkoutText)
             }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$completedSets/$totalSets séries", color = Color(0xFFBDBDBD), modifier = Modifier.weight(1f), fontSize = 12.sp)
-                Text("%.0f kg de volume".format(completedVolume), color = Color(0xFFBDBDBD), fontSize = 12.sp)
+            Column(Modifier.weight(1f)) {
+                Text("Registrar treino", color = WorkoutText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(routine.name, color = WorkoutMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            LinearProgressIndicator(
-                progress = { if (totalSets == 0) 0f else completedSets.toFloat() / totalSets },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(6.dp),
-                color = Color.White, trackColor = Color(0xFF292929)
-            )
+            Surface(
+                color = WorkoutPanel,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, WorkoutBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 7.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Timer, null, tint = WorkoutAccent, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    WorkoutElapsedText(elapsedSecondsState, WorkoutText, 11.sp, FontWeight.SemiBold)
+                    IconButton(
+                        onClick = { timerRunning = !timerRunning },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            if (timerRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (timerRunning) "Pausar cronômetro" else "Retomar cronômetro",
+                            tint = WorkoutText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(5.dp))
+            Button(
+                onClick = { showFinishDialog = true },
+                modifier = Modifier.height(37.dp),
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = WorkoutAccent, contentColor = Color.White)
+            ) {
+                Text("Finalizar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
         }
 
-        if (restRemaining > 0) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202020)), shape = RoundedCornerShape(16.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("DESCANSO", color = Color(0xFF999999), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text("%02d:%02d".format(restRemaining / 60, restRemaining % 60),
-                            color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { restRunning = !restRunning }) {
-                                Icon(if (restRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow, null)
-                                Text(if (restRunning) "Pausar" else "Retomar")
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(3.dp),
+            color = WorkoutAccent,
+            trackColor = WorkoutBorder
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(WorkoutPanel)
+                .padding(horizontal = 19.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WorkoutElapsedMetric(elapsedSecondsState)
+            WorkoutMetric("VOLUME", "%.1f kg".format(completedVolume), Alignment.CenterHorizontally)
+            WorkoutMetric("SÉRIES", completedSets.toString() + "/" + totalSets, Alignment.End)
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 12.dp)
+        ) {
+            itemsIndexed(sessionExercises, key = { _, exercise -> exercise.id }) { exerciseIndex, exercise ->
+                val previous = remember(historyRaw, exercise.id, exercise.name) {
+                    previousExercise(exercise)
+                }
+                val previousSets = previous?.optJSONArray("sets")
+                val exerciseSetCount = setCounts[exercise.id] ?: exercise.sets
+                val restSeconds = restDurations[exercise.id] ?: exercise.rest
+                var exerciseMenuExpanded by remember(exercise.id) { mutableStateOf(false) }
+                var restMenuExpanded by remember(exercise.id) { mutableStateOf(false) }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 11.dp, bottom = 13.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = WorkoutRaised,
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.FitnessCenter, null, tint = WorkoutAccent, modifier = Modifier.size(17.dp))
                             }
-                            OutlinedButton(onClick = { restRemaining = (restRemaining + 15).coerceAtMost(3600) }) { Text("+15s") }
-                            Button(onClick = { restRemaining = 0; restRunning = false },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                                Icon(Icons.Filled.SkipNext, null); Text("Pular")
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                exercise.name,
+                                color = WorkoutAccent,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                exercise.muscle + " · " + exerciseSetCount + " séries",
+                                color = WorkoutMuted,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { exerciseMenuExpanded = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Opções do exercício", tint = WorkoutMuted)
+                            }
+                            DropdownMenu(
+                                expanded = exerciseMenuExpanded,
+                                onDismissRequest = { exerciseMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Mover para cima") },
+                                    leadingIcon = { Icon(Icons.Filled.ArrowUpward, null) },
+                                    enabled = exerciseIndex > 0,
+                                    onClick = {
+                                        val item = sessionExercises.removeAt(exerciseIndex)
+                                        sessionExercises.add(exerciseIndex - 1, item)
+                                        exerciseMenuExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Mover para baixo") },
+                                    leadingIcon = { Icon(Icons.Filled.ArrowDownward, null) },
+                                    enabled = exerciseIndex < sessionExercises.lastIndex,
+                                    onClick = {
+                                        val item = sessionExercises.removeAt(exerciseIndex)
+                                        sessionExercises.add(exerciseIndex + 1, item)
+                                        exerciseMenuExpanded = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Remover do treino") },
+                                    leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) },
+                                    onClick = {
+                                        removeWorkoutExercise(exercise)
+                                        exerciseMenuExpanded = false
+                                    }
+                                )
                             }
                         }
                     }
-                }
-            }
-        }
 
-        itemsIndexed(routine.exercises, key = { _, exercise -> exercise.id }) { _, exercise ->
-            val previous = remember(historyRaw, exercise.id, exercise.name) { previousExercise(exercise) }
-            val previousSets = previous?.optJSONArray("sets")
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF191919)), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(exercise.muscle.uppercase(), color = Color(0xFF999999), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text(exercise.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("Anterior: " + if (previous != null) {
-                        val oldSets = previous.optInt("setsCompleted", 0)
-                        "$oldSets séries registradas"
-                    } else "Sem registro anterior",
-                        color = Color(0xFFBDBDBD), fontSize = 10.sp)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("SÉRIE", modifier = Modifier.weight(.55f), color = Color(0xFF999999), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Text("KG", modifier = Modifier.weight(1f), color = Color(0xFF999999), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Text("REPS", modifier = Modifier.weight(1f), color = Color(0xFF999999), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Text("RIR", modifier = Modifier.weight(.7f), color = Color(0xFF999999), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.width(42.dp))
+                    OutlinedTextField(
+                        value = exerciseNotes[exercise.id].orEmpty(),
+                        onValueChange = { exerciseNotes[exercise.id] = it.take(240) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 3.dp),
+                        placeholder = { Text("Adicionar anotação...", color = WorkoutMuted, fontSize = 11.sp) },
+                        textStyle = TextStyle(color = WorkoutText, fontSize = 11.sp),
+                        singleLine = false,
+                        maxLines = 2,
+                        shape = RoundedCornerShape(9.dp)
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Timer, null, tint = WorkoutAccent, modifier = Modifier.size(15.dp))
+                        Box {
+                            TextButton(
+                                onClick = { restMenuExpanded = true },
+                                contentPadding = PaddingValues(start = 5.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
+                            ) {
+                                Text("Rest timer: " + formatRestTime(restSeconds), color = WorkoutAccent, fontSize = 11.sp)
+                            }
+                            DropdownMenu(
+                                expanded = restMenuExpanded,
+                                onDismissRequest = { restMenuExpanded = false }
+                            ) {
+                                listOf(0, 30, 45, 60, 90, 120, 150, 180, 240).forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(formatRestTime(option)) },
+                                        onClick = {
+                                            restDurations[exercise.id] = option
+                                            restMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
-                    for (index in 0 until exercise.sets) {
-                        val key = "${exercise.id}:$index"
-                        val oldSet = previousSets?.let { if (index < it.length()) it.optJSONObject(index) else null }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WorkoutTableLabel("SET", 0.48f)
+                        WorkoutTableLabel("ANTERIOR", 0.94f)
+                        WorkoutTableLabel("KG", 0.82f)
+                        WorkoutTableLabel("REPS", 0.82f)
+                        WorkoutTableLabel("RIR", 0.62f)
+                        Spacer(Modifier.weight(0.43f))
+                    }
+
+                    for (index in 0 until exerciseSetCount) {
+                        val key = exercise.id + ":" + index
+                        val oldSet = previousSets?.let {
+                            if (index < it.length()) it.optJSONObject(index) else null
+                        }
                         val oldLoad = oldSet?.optString("loadKg").orEmpty().ifBlank {
                             if (previousSets == null && index == 0) previous?.optString("loadKg").orEmpty() else ""
                         }
                         val oldReps = oldSet?.optString("reps").orEmpty().ifBlank {
                             if (previousSets == null && index == 0) previous?.optString("reps").orEmpty() else ""
                         }
+                        val oldType = oldSet?.optString("setType").orEmpty().ifBlank { "normal" }
                         val current = setLogs[key] ?: WorkoutSetLog(
                             loadKg = oldLoad,
-                            reps = oldReps.ifBlank { exercise.reps }
+                            reps = oldReps,
+                            setType = oldType
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text("${index + 1}", modifier = Modifier.weight(.55f), color = Color.White, fontWeight = FontWeight.Bold)
-                            OutlinedTextField(
-                                value = current.loadKg,
-                                onValueChange = { setLogs[key] = current.copy(loadKg = it.filter { c -> c.isDigit() || c == '.' || c == ',' }) },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                placeholder = { Text(oldLoad.ifBlank { "0" }, fontSize = 11.sp) },
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                                shape = RoundedCornerShape(9.dp)
-                            )
-                            OutlinedTextField(
-                                value = current.reps,
-                                onValueChange = { setLogs[key] = current.copy(reps = it.filter(Char::isDigit).take(3)) },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                placeholder = { Text("Reps", fontSize = 11.sp) },
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                                shape = RoundedCornerShape(9.dp)
-                            )
-                            OutlinedTextField(
-                                value = current.rir,
-                                onValueChange = { setLogs[key] = current.copy(rir = it.filter(Char::isDigit).take(2)) },
-                                modifier = Modifier.weight(.7f),
-                                singleLine = true,
-                                placeholder = { Text("—", fontSize = 11.sp) },
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                                shape = RoundedCornerShape(9.dp)
-                            )
-                            IconButton(
-                                onClick = {
-                                    val updated = current.copy(completed = !current.completed)
-                                    setLogs[key] = updated
-                                    if (updated.completed) {
-                                        restRemaining = exercise.rest
-                                        restRunning = restRemaining > 0
+                        var setMenuExpanded by remember(key) { mutableStateOf(false) }
+                        var rirExpanded by remember(key) { mutableStateOf(false) }
+                        val typeLabel = when (current.setType) {
+                            "warmup" -> "W"
+                            "failure" -> "F"
+                            else -> (index + 1).toString()
+                        }
+                        val typeColor = when (current.setType) {
+                            "warmup" -> WorkoutWarmup
+                            "failure" -> WorkoutFailure
+                            else -> WorkoutText
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (current.completed) WorkoutSuccess else Color.Transparent)
+                                .padding(horizontal = 2.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.weight(0.48f)) {
+                                TextButton(
+                                    onClick = { setMenuExpanded = true },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(typeLabel, color = typeColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                DropdownMenu(
+                                    expanded = setMenuExpanded,
+                                    onDismissRequest = { setMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Série normal") },
+                                        onClick = {
+                                            setLogs[key] = current.copy(setType = "normal")
+                                            setMenuExpanded = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Aquecimento (W)") },
+                                        onClick = {
+                                            setLogs[key] = current.copy(setType = "warmup")
+                                            setMenuExpanded = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Falha (F)") },
+                                        onClick = {
+                                            setLogs[key] = current.copy(setType = "failure")
+                                            setMenuExpanded = false
+                                        }
+                                    )
+                                    if (exerciseSetCount > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text("Remover série") },
+                                            leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) },
+                                            onClick = {
+                                                removeWorkoutSet(exercise.id, index, exerciseSetCount)
+                                                setMenuExpanded = false
+                                            }
+                                        )
                                     }
+                                }
+                            }
+                            Text(
+                                if (oldLoad.isBlank() && oldReps.isBlank()) "—"
+                                else oldLoad.ifBlank { "—" } + " × " + oldReps.ifBlank { "—" },
+                                modifier = Modifier.weight(0.94f),
+                                color = if (current.completed) Color(0xFFD1EBD9) else WorkoutMuted,
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Clip
+                            )
+                            WorkoutNumberField(
+                                value = current.loadKg,
+                                placeholder = "0",
+                                keyboardType = KeyboardType.Decimal,
+                                onValueChange = { input ->
+                                    setLogs[key] = current.copy(loadKg = input.filter { it.isDigit() || it == '.' || it == ',' })
                                 },
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.weight(0.82f)
+                            )
+                            WorkoutNumberField(
+                                value = current.reps,
+                                placeholder = exercise.reps,
+                                keyboardType = KeyboardType.Number,
+                                onValueChange = { input ->
+                                    setLogs[key] = current.copy(reps = input.filter(Char::isDigit).take(3))
+                                },
+                                modifier = Modifier.weight(0.82f)
+                            )
+                            Box(Modifier.weight(0.62f)) {
+                                TextButton(
+                                    onClick = { rirExpanded = true },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        current.rir.ifBlank { "—" },
+                                        color = if (current.rir.isBlank()) WorkoutMuted else WorkoutText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = rirExpanded,
+                                    onDismissRequest = { rirExpanded = false }
+                                ) {
+                                    (0..5).forEach { rirValue ->
+                                        DropdownMenuItem(
+                                            text = { Text(rirValue.toString()) },
+                                            onClick = {
+                                                setLogs[key] = current.copy(rir = rirValue.toString())
+                                                rirExpanded = false
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Limpar") },
+                                        onClick = {
+                                            setLogs[key] = current.copy(rir = "")
+                                            rirExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(0.43f)
+                                    .height(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (current.completed) WorkoutSuccess else WorkoutRaised)
+                                    .border(1.dp, if (current.completed) WorkoutSuccess else WorkoutBorder, CircleShape)
+                                    .clickable {
+                                        val updated = current.copy(completed = !current.completed)
+                                        setLogs[key] = updated
+                                        if (updated.completed) {
+                                            restRemainingState.intValue = restSeconds
+                                            restRunning = restRemainingState.intValue > 0
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.Check, "Marcar série", tint = if (current.completed) Color(0xFF66BB6A) else Color(0xFF999999))
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "Marcar série como concluída",
+                                    tint = if (current.completed) Color.White else WorkoutMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
-                        if (oldLoad.isNotBlank() || oldReps.isNotBlank()) {
-                            Text("Anterior: ${oldLoad.ifBlank { "—" }} kg × ${oldReps.ifBlank { "—" }}",
-                                color = Color(0xFF777777), fontSize = 9.sp, modifier = Modifier.padding(start = 25.dp))
-                        }
                     }
-                    Text("Meta: ${exercise.reps} reps · descanso ${exercise.rest}s",
-                        color = Color(0xFF999999), fontSize = 10.sp)
+
+                    OutlinedButton(
+                        onClick = { setCounts[exercise.id] = exerciseSetCount + 1 },
+                        modifier = Modifier.fillMaxWidth().padding(top = 5.dp).height(37.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, WorkoutBorder),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WorkoutText)
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = WorkoutMuted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Adicionar série", color = WorkoutMuted, fontSize = 11.sp)
+                    }
+                }
+                HorizontalDivider(color = WorkoutBorder.copy(alpha = 0.75f), thickness = 1.dp)
+            }
+
+            item {
+                OutlinedButton(
+                    onClick = { showExercisePicker = true },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, WorkoutAccent.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = WorkoutAccent)
+                ) {
+                    Icon(Icons.Filled.Add, null)
+                    Spacer(Modifier.width(7.dp))
+                    Text("Adicionar exercício", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+                TextButton(
+                    onClick = { showExitDialog = true },
+                    modifier = Modifier.fillMaxWidth().padding(top = 3.dp)
+                ) {
+                    Text("Descartar treino", color = WorkoutMuted, fontSize = 11.sp)
                 }
             }
         }
 
-        item {
-            Button(
-                onClick = { showFinishDialog = true },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                shape = RoundedCornerShape(12.dp)
-            ) { Text("Finalizar treino", fontWeight = FontWeight.Bold) }
+        WorkoutRestPanel(
+            remainingState = restRemainingState,
+            running = restRunning,
+            onRunningChange = { restRunning = it },
+            onSkip = { restRemainingState.intValue = 0; restRunning = false }
+        )
+    }
+
+    if (showExercisePicker) {
+        val matchingExercises = remember(librarySearch, libraryCategory, sessionExercises.size) {
+            allLibraryExercises().filter { item ->
+                (libraryCategory == "Todos" || item.muscle == libraryCategory) &&
+                    (librarySearch.isBlank() ||
+                        item.name.contains(librarySearch, ignoreCase = true) ||
+                        item.muscle.contains(librarySearch, ignoreCase = true) ||
+                        item.equipment.contains(librarySearch, ignoreCase = true))
+            }.sortedBy { it.name.lowercase() }
+        }
+        Dialog(onDismissRequest = { showExercisePicker = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp, max = 620.dp),
+                shape = RoundedCornerShape(19.dp),
+                color = WorkoutPanel,
+                border = BorderStroke(1.dp, WorkoutBorder)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(15.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Adicionar exercício", color = WorkoutText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("Biblioteca de exercícios", color = WorkoutMuted, fontSize = 10.sp)
+                        }
+                        TextButton(onClick = { showExercisePicker = false }) {
+                            Text("Fechar", color = WorkoutAccent)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = librarySearch,
+                        onValueChange = { librarySearch = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("Buscar exercício") },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        libraryCategories().forEach { category ->
+                            FilterChip(
+                                selected = libraryCategory == category,
+                                onClick = { libraryCategory = category },
+                                label = { Text(category, fontSize = 10.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WorkoutAccent,
+                                    selectedLabelColor = Color.White,
+                                    labelColor = WorkoutMuted
+                                )
+                            )
+                        }
+                    }
+                    if (matchingExercises.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("Nenhum exercício encontrado.", color = WorkoutMuted)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            items(matchingExercises, key = { it.name }) { item ->
+                                val alreadyAdded = sessionExercises.any { it.name.equals(item.name, ignoreCase = true) }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable(enabled = !alreadyAdded) {
+                                            val exercise = Exercise(
+                                                java.util.UUID.randomUUID().toString(),
+                                                item.name,
+                                                item.muscle,
+                                                3,
+                                                "8–12",
+                                                90
+                                            )
+                                            sessionExercises.add(exercise)
+                                            setCounts[exercise.id] = exercise.sets
+                                            librarySearch = ""
+                                            libraryCategory = "Todos"
+                                            showExercisePicker = false
+                                        }
+                                        .padding(horizontal = 7.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.name, color = WorkoutText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(item.muscle + " · " + item.equipment, color = WorkoutMuted, fontSize = 10.sp)
+                                    }
+                                    Text(
+                                        if (alreadyAdded) "Adicionado" else "Adicionar",
+                                        color = if (alreadyAdded) WorkoutMuted else WorkoutAccent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                HorizontalDivider(color = WorkoutBorder.copy(alpha = 0.6f))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (showFinishDialog) {
         AlertDialog(
             onDismissRequest = { showFinishDialog = false },
-            containerColor = Color(0xFF191919),
-            title = { Text("Finalizar treino?", color = Color.White) },
-            text = { Text("Você concluiu $completedSets de $totalSets séries. O registro será salvo no histórico.", color = Color(0xFFBDBDBD)) },
+            containerColor = WorkoutPanel,
+            title = { Text("Finalizar treino?", color = WorkoutText) },
+            text = {
+                Text(
+                    "Duração: " + formatWorkoutTime(elapsedSecondsState.intValue) +
+                        " · Séries: " + completedSets + "/" + totalSets +
+                        " · Volume: %.1f kg".format(completedVolume) +
+                        ". O treino será salvo no histórico.",
+                    color = WorkoutMuted
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { showFinishDialog = false; finishWorkout() }) {
-                    Text("Finalizar", color = Color.White)
+                TextButton(onClick = { showFinishDialog = false; timerRunning = false; finishWorkout() }) {
+                    Text("Finalizar e salvar", color = WorkoutAccent, fontWeight = FontWeight.Bold)
                 }
             },
-            dismissButton = { TextButton(onClick = { showFinishDialog = false }) { Text("Continuar", color = Color(0xFF999999)) } }
+            dismissButton = {
+                TextButton(onClick = { showFinishDialog = false }) {
+                    Text("Continuar treinando", color = WorkoutMuted)
+                }
+            }
         )
     }
+
     if (showExitDialog) {
         AlertDialog(
             onDismissRequest = { showExitDialog = false },
-            containerColor = Color(0xFF191919),
-            title = { Text("Sair do treino?", color = Color.White) },
-            text = { Text("O treino em andamento não será registrado no histórico.", color = Color(0xFFBDBDBD)) },
-            confirmButton = {
-                TextButton(onClick = { showExitDialog = false; onBack() }) { Text("Sair", color = Color.White) }
+            containerColor = WorkoutPanel,
+            title = { Text("Descartar treino?", color = WorkoutText) },
+            text = {
+                Text(
+                    "O treino em andamento ainda não foi salvo no histórico. Deseja descartar esta sessão?",
+                    color = WorkoutMuted
+                )
             },
-            dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("Continuar treinando", color = Color(0xFF999999)) } }
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExitDialog = false
+                        timerRunning = false
+                        restRunning = false
+                        onBack()
+                    }
+                ) { Text("Descartar", color = WorkoutAccent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitDialog = false }) {
+                    Text("Continuar treinando", color = WorkoutMuted)
+                }
+            }
+        )
+    }
+}
+
+
+
+@Composable
+private fun WorkoutRestPanel(
+    remainingState: androidx.compose.runtime.MutableIntState,
+    running: Boolean,
+    onRunningChange: (Boolean) -> Unit,
+    onSkip: () -> Unit
+) {
+    val remaining = remainingState.intValue
+    if (remaining <= 0) return
+    Surface(color = WorkoutPanel, border = BorderStroke(1.dp, WorkoutBorder), shadowElevation = 8.dp) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Filled.Timer, null, tint = WorkoutAccent, modifier = Modifier.size(17.dp))
+            Column(Modifier.weight(1f)) {
+                Text("DESCANSO", color = WorkoutMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("%02d:%02d".format(remaining / 60, remaining % 60), color = WorkoutText, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            }
+            TextButton(onClick = { remainingState.intValue = (remainingState.intValue - 15).coerceAtLeast(0) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("−15", color = WorkoutMuted, fontSize = 10.sp) }
+            IconButton(onClick = { onRunningChange(!running) }, modifier = Modifier.size(31.dp)) {
+                Icon(if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = "Pausar ou retomar descanso", tint = WorkoutAccent, modifier = Modifier.size(18.dp))
+            }
+            TextButton(onClick = { remainingState.intValue = (remainingState.intValue + 15).coerceAtMost(3600) }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("+15", color = WorkoutMuted, fontSize = 10.sp) }
+            IconButton(onClick = onSkip, modifier = Modifier.size(31.dp)) { Icon(Icons.Filled.SkipNext, contentDescription = "Pular descanso", tint = WorkoutAccent) }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutElapsedText(
+    elapsedSeconds: androidx.compose.runtime.MutableIntState,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight
+) {
+    Text(
+        formatWorkoutTime(elapsedSeconds.intValue),
+        color = color,
+        fontSize = fontSize,
+        fontWeight = fontWeight
+    )
+}
+
+@Composable
+private fun WorkoutElapsedMetric(elapsedSeconds: androidx.compose.runtime.MutableIntState) {
+    WorkoutMetric("DURAÇÃO", formatWorkoutTime(elapsedSeconds.intValue), Alignment.Start)
+}
+
+@Composable
+private fun WorkoutMetric(
+    label: String,
+    value: String,
+    alignment: Alignment.Horizontal
+) {
+    Column(horizontalAlignment = alignment) {
+        Text(label, color = WorkoutMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+        Text(value, color = WorkoutText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun RowScope.WorkoutTableLabel(label: String, weight: Float) {
+    Text(
+        label,
+        modifier = Modifier.weight(weight),
+        color = WorkoutMuted,
+        fontSize = 8.sp,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center
+    )
+}
+
+@Composable
+private fun WorkoutNumberField(
+    value: String,
+    placeholder: String,
+    keyboardType: KeyboardType,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(WorkoutRaised)
+            .border(1.dp, WorkoutBorder, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Next),
+            textStyle = TextStyle(
+                color = WorkoutText,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center
+            ),
+            decorationBox = { innerTextField ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (value.isBlank()) {
+                        Text(
+                            placeholder,
+                            color = WorkoutMuted,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    innerTextField()
+                }
+            }
         )
     }
 }

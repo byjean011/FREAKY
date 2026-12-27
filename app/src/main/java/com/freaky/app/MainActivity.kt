@@ -181,13 +181,18 @@ private fun FreakyApp() {
 
     BackHandler(enabled = editingRoutineId != null && !showExerciseLibrary) { showCancelRoutineDialog = true }
 
-    BackHandler(enabled = editingRoutineId == null) {
-        val now = System.currentTimeMillis()
-        if (now - lastBackPressed < 2000L) {
-            (context as? Activity)?.finish()
+    BackHandler(enabled = editingRoutineId == null && activeRoutineId == null) {
+        if (tab != 0) {
+            // Nas páginas internas, Voltar retorna à página inicial do aplicativo.
+            tab = 0
         } else {
-            lastBackPressed = now
-            Toast.makeText(context, "Pressione voltar novamente para sair", Toast.LENGTH_SHORT).show()
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressed < 2000L) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackPressed = now
+                Toast.makeText(context, "Pressione voltar novamente para sair", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
