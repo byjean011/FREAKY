@@ -280,3 +280,5 @@ internal fun ExerciseLibraryPage(
         )
     }
 }
+
+internal fun allLibraryExercises(): List<LibraryExercise> = exerciseLibrary
