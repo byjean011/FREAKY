@@ -465,40 +465,10 @@ private fun ExerciseDialog(initial: Exercise?, onDismiss: () -> Unit, onSave: (E
     var sets by remember { mutableStateOf((initial?.sets ?: 3).toString()) }
     var reps by remember { mutableStateOf(initial?.reps ?: "8–12") }
     var rest by remember { mutableStateOf((initial?.rest ?: 90).toString()) }
-    var showCatalog by remember { mutableStateOf(false) }
-    val catalog = listOf(
-        "Supino reto" to "Peitoral", "Supino inclinado com halteres" to "Peitoral",
-        "Crucifixo" to "Peitoral", "Puxada alta" to "Costas", "Remada baixa" to "Costas",
-        "Remada curvada" to "Costas", "Desenvolvimento" to "Ombros", "Elevação lateral" to "Ombros",
-        "Rosca direta" to "Bíceps", "Rosca martelo" to "Bíceps", "Tríceps na polia" to "Tríceps",
-        "Agachamento livre" to "Quadríceps", "Leg press" to "Quadríceps", "Cadeira extensora" to "Quadríceps",
-        "Mesa flexora" to "Posterior de coxa", "Levantamento terra romeno" to "Posterior de coxa",
-        "Panturrilha em pé" to "Panturrilhas", "Prancha" to "Abdômen"
-    )
     AlertDialog(onDismissRequest = onDismiss, containerColor = Panel,
         title = { Text(if (initial == null) "Adicionar exercício" else "Editar exercício", color = White) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showCatalog = !showCatalog }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.Search, null); Spacer(Modifier.width(6.dp))
-                    Text(if (showCatalog) "Ocultar biblioteca" else "Escolher da biblioteca")
-                }
-                if (showCatalog) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 170.dp)) {
-                        items(catalog) { item ->
-                            TextButton(onClick = {
-                                name = item.first
-                                muscle = item.second
-                                showCatalog = false
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(item.first, color = White)
-                                    Text(item.second, color = Muted, fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
-                }
                 OutlinedTextField(name, { name = it }, label = { Text("Nome do exercício") }, singleLine = true)
                 OutlinedTextField(muscle, { muscle = it }, label = { Text("Grupo muscular") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
