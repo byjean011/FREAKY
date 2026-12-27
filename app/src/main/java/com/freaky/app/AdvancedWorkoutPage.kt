@@ -605,8 +605,8 @@ internal fun AdvancedWorkoutPage(
                                         val updated = current.copy(completed = !current.completed)
                                         setLogs[key] = updated
                                         if (updated.completed) {
-                                            restRemaining = restSeconds
-                                            restRunning = restRemaining > 0
+                                            restRemainingState.intValue = restSeconds
+                                            restRunning = restRemainingState.intValue > 0
                                         }
                                     },
                                 contentAlignment = Alignment.Center
