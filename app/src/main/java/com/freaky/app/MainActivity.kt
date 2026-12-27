@@ -268,7 +268,7 @@ private fun FreakyApp() {
                             activeRoutineId = it.id; completedSets = emptyMap(); loads = emptyMap(); repsDone = emptyMap()
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
-                    2 -> HistoryPage(sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
+                    2 -> HistoryPage(historyRaw, sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
                     else -> ProfilePage(
                         displayName = profileName, email = currentUser?.email.orEmpty(), bio = profileBio,
                         onSave = { name, bio ->
@@ -461,10 +461,40 @@ private fun ExerciseDialog(initial: Exercise?, onDismiss: () -> Unit, onSave: (E
     var sets by remember { mutableStateOf((initial?.sets ?: 3).toString()) }
     var reps by remember { mutableStateOf(initial?.reps ?: "8–12") }
     var rest by remember { mutableStateOf((initial?.rest ?: 90).toString()) }
+    var showCatalog by remember { mutableStateOf(false) }
+    val catalog = listOf(
+        "Supino reto" to "Peitoral", "Supino inclinado com halteres" to "Peitoral",
+        "Crucifixo" to "Peitoral", "Puxada alta" to "Costas", "Remada baixa" to "Costas",
+        "Remada curvada" to "Costas", "Desenvolvimento" to "Ombros", "Elevação lateral" to "Ombros",
+        "Rosca direta" to "Bíceps", "Rosca martelo" to "Bíceps", "Tríceps na polia" to "Tríceps",
+        "Agachamento livre" to "Quadríceps", "Leg press" to "Quadríceps", "Cadeira extensora" to "Quadríceps",
+        "Mesa flexora" to "Posterior de coxa", "Levantamento terra romeno" to "Posterior de coxa",
+        "Panturrilha em pé" to "Panturrilhas", "Prancha" to "Abdômen"
+    )
     AlertDialog(onDismissRequest = onDismiss, containerColor = Panel,
-        title = { Text(if (initial == null) "Criar exercício" else "Editar exercício", color = White) },
+        title = { Text(if (initial == null) "Adicionar exercício" else "Editar exercício", color = White) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { showCatalog = !showCatalog }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Search, null); Spacer(Modifier.width(6.dp))
+                    Text(if (showCatalog) "Ocultar biblioteca" else "Escolher da biblioteca")
+                }
+                if (showCatalog) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 170.dp)) {
+                        items(catalog) { item ->
+                            TextButton(onClick = {
+                                name = item.first
+                                muscle = item.second
+                                showCatalog = false
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(item.first, color = White)
+                                    Text(item.second, color = Muted, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(name, { name = it }, label = { Text("Nome do exercício") }, singleLine = true)
                 OutlinedTextField(muscle, { muscle = it }, label = { Text("Grupo muscular") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -553,18 +583,66 @@ private fun WorkoutPage(routine: Routine, done: Map<String, Int>, loads: Map<Str
 }
 
 @Composable
-private fun HistoryPage(sessions: Int, last: String, onBack: () -> Unit, modifier: Modifier) {
-    Column(modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun HistoryPage(historyRaw: String, sessions: Int, last: String, onBack: () -> Unit, modifier: Modifier) {
+    val entries = remember(historyRaw) {
+        try {
+            val array = JSONArray(historyRaw)
+            (0 until array.length()).map { array.getJSONObject(it) }.reversed()
+        } catch (_: Exception) { emptyList<JSONObject>() }
+    }
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Voltar para início", tint = White) }
-            Text("Histórico", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            Column {
+                Text("Histórico", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                Text("Suas sessões de treinamento.", color = Muted, fontSize = 12.sp)
+            }
         }
-        Text("Acompanhe suas sessões.", color = Muted, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 12.dp)) {
             Stat("TREINOS", sessions.toString(), "finalizados", Modifier.weight(1f))
             Stat("ÚLTIMO", last.take(12), "treino", Modifier.weight(1f))
         }
-        if (sessions == 0) Text("Seu histórico começa quando você finalizar o primeiro treino.", color = Muted, fontSize = 12.sp)
+        if (entries.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.History, null, tint = Muted, modifier = Modifier.size(42.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Nenhum treino registrado", color = White, fontWeight = FontWeight.Bold)
+                    Text("Quando finalizar uma sessão, ela aparecerá aqui.", color = Muted, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(entries, key = { it.optString("id") }) { entry ->
+                    val timestamp = entry.optLong("finishedAt")
+                    val dateLabel = if (timestamp > 0L) {
+                        java.text.SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", java.util.Locale("pt", "BR"))
+                            .format(java.util.Date(timestamp))
+                    } else "Data não disponível"
+                    val exercises = entry.optJSONArray("exercises") ?: JSONArray()
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(15.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text(entry.optString("routineName", "Treino"), color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(dateLabel, color = Muted, fontSize = 10.sp)
+                            Text("${exercises.length()} exercícios registrados", color = Soft, fontSize = 11.sp)
+                            if (exercises.length() > 0) {
+                                HorizontalDivider(color = Color.White.copy(alpha = .08f))
+                                for (i in 0 until exercises.length()) {
+                                    val exercise = exercises.optJSONObject(i) ?: continue
+                                    val load = exercise.optString("loadKg").ifBlank { "—" }
+                                    val repsValue = exercise.optString("reps").ifBlank { "—" }
+                                    Text(
+                                        "${exercise.optString("name", "Exercício")}  ·  ${exercise.optInt("setsCompleted")} séries  ·  ${load} kg  ·  ${repsValue} reps",
+                                        color = Muted, fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -605,7 +683,7 @@ private fun ProfilePage(
             }
         }
         ProfileRow("Privacidade", "Privado")
-        Text("Seu perfil fica privado nesta versão. As opções sociais serão ativadas com controles de segurança próprios.",
+        Text("O FREAKY é focado no seu acompanhamento individual de treinamento. Não possui feed ou comunidade.",
             color = Muted, fontSize = 12.sp)
         ProfileRow("Unidade de carga", "Quilogramas (kg)")
         ProfileRow("Tema", "Escuro")
