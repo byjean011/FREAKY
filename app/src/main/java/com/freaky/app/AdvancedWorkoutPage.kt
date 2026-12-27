@@ -131,7 +131,11 @@ internal fun AdvancedWorkoutPage(
         }
     }
     BackHandler(enabled = !showExercisePicker && !showFinishDialog && !showExitDialog) {
-        showExitDialog = true
+        // O botão Voltar do Android retorna diretamente à tela anterior.
+        // O botão de seta da interface continua oferecendo a confirmação de descarte.
+        timerRunning = false
+        restRunning = false
+        onBack()
     }
 
     val totalSets = sessionExercises.sumOf { setCounts[it.id] ?: it.sets }
