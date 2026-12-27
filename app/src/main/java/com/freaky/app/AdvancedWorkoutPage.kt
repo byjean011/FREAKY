@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -199,6 +201,7 @@ internal fun AdvancedWorkoutPage(
                             loadKg = oldLoad,
                             reps = oldReps.ifBlank { exercise.reps }
                         )
+                        var rirExpanded by remember(key) { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text("${index + 1}", modifier = Modifier.weight(.55f), color = Color.White, fontWeight = FontWeight.Bold)
                             OutlinedTextField(
@@ -208,6 +211,7 @@ internal fun AdvancedWorkoutPage(
                                 singleLine = true,
                                 placeholder = { Text(oldLoad.ifBlank { "0" }, fontSize = 11.sp) },
                                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 shape = RoundedCornerShape(9.dp)
                             )
                             OutlinedTextField(
@@ -217,10 +221,32 @@ internal fun AdvancedWorkoutPage(
                                 singleLine = true,
                                 placeholder = { Text("Reps", fontSize = 11.sp) },
                                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 shape = RoundedCornerShape(9.dp)
                             )
-                            OutlinedTextField(
-                                value = current.rir,
+                            Box(Modifier.weight(.7f)) {
+                                TextButton(
+                                    onClick = { rirExpanded = true },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                                ) {
+                                    Text(current.rir.ifBlank { "—" }, color = Color.White, fontSize = 13.sp)
+                                }
+                                DropdownMenu(
+                                    expanded = rirExpanded,
+                                    onDismissRequest = { rirExpanded = false }
+                                ) {
+                                    (0..5).forEach { rirValue ->
+                                        DropdownMenuItem(
+                                            text = { Text(rirValue.toString()) },
+                                            onClick = {
+                                                setLogs[key] = current.copy(rir = rirValue.toString())
+                                                rirExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            /* old RIR text field removed */
                                 onValueChange = { setLogs[key] = current.copy(rir = it.filter(Char::isDigit).take(2)) },
                                 modifier = Modifier.weight(.7f),
                                 singleLine = true,
