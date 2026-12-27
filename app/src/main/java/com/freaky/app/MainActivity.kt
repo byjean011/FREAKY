@@ -612,17 +612,38 @@ private fun HistoryPage(historyRaw: String, sessions: Int, last: String, onBack:
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Text(entry.optString("routineName", "Treino"), color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             Text(dateLabel, color = Muted, fontSize = 10.sp)
+                            val duration = entry.optInt("durationSeconds", 0)
+                            val completedTotal = entry.optInt("completedSets", 0)
+                            val plannedTotal = entry.optInt("totalSets", 0)
+                            val volume = entry.optDouble("volumeKg", 0.0)
+                            if (plannedTotal > 0) {
+                                Text("$completedTotal/$plannedTotal séries · %02d min · %.0f kg de volume".format(duration / 60, volume),
+                                    color = Soft, fontSize = 11.sp)
+                            }
                             Text("${exercises.length()} exercícios registrados", color = Soft, fontSize = 11.sp)
                             if (exercises.length() > 0) {
                                 HorizontalDivider(color = Color.White.copy(alpha = .08f))
                                 for (i in 0 until exercises.length()) {
                                     val exercise = exercises.optJSONObject(i) ?: continue
-                                    val load = exercise.optString("loadKg").ifBlank { "—" }
-                                    val repsValue = exercise.optString("reps").ifBlank { "—" }
-                                    Text(
-                                        "${exercise.optString("name", "Exercício")}  ·  ${exercise.optInt("setsCompleted")} séries  ·  ${load} kg  ·  ${repsValue} reps",
-                                        color = Muted, fontSize = 11.sp
-                                    )
+                                    Text(exercise.optString("name", "Exercício"), color = Soft, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    val setLogs = exercise.optJSONArray("sets")
+                                    if (setLogs != null) {
+                                        for (setIndex in 0 until setLogs.length()) {
+                                            val set = setLogs.optJSONObject(setIndex) ?: continue
+                                            val setNumber = set.optInt("setNumber", setIndex + 1)
+                                            val kg = set.optString("loadKg").ifBlank { "—" }
+                                            val repsValue = set.optString("reps").ifBlank { "—" }
+                                            val rir = set.optString("rir")
+                                            val completedLabel = if (set.optBoolean("completed")) "$kg kg × $repsValue reps" else "não concluída"
+                                            Text("S$setNumber · $completedLabel" + if (rir.isNotBlank()) " · RIR $rir" else "",
+                                                color = Muted, fontSize = 10.sp)
+                                        }
+                                    } else {
+                                        val load = exercise.optString("loadKg").ifBlank { "—" }
+                                        val repsValue = exercise.optString("reps").ifBlank { "—" }
+                                        Text("${exercise.optInt("setsCompleted")} séries · $load kg · $repsValue reps",
+                                            color = Muted, fontSize = 11.sp)
+                                    }
                                 }
                             }
                         }
