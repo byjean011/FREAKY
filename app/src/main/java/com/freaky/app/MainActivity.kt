@@ -273,7 +273,7 @@ private fun FreakyApp() {
                             activeRoutineId = it.id; completedSets = emptyMap(); loads = emptyMap(); repsDone = emptyMap()
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
-                    2 -> HistoryPage(historyRaw, sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
+                    2 -> AnalyticsPage(historyRaw, modifier = Modifier.padding(padding))
                     3 -> ProfilePage(
                         displayName = profileName, email = currentUser?.email.orEmpty(), bio = profileBio,
                         onSave = { name, bio ->
