@@ -246,14 +246,6 @@ internal fun AdvancedWorkoutPage(
                                     }
                                 }
                             }
-                            /* old RIR text field removed */
-                                onValueChange = { setLogs[key] = current.copy(rir = it.filter(Char::isDigit).take(2)) },
-                                modifier = Modifier.weight(.7f),
-                                singleLine = true,
-                                placeholder = { Text("—", fontSize = 11.sp) },
-                                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                                shape = RoundedCornerShape(9.dp)
-                            )
                             IconButton(
                                 onClick = {
                                     val updated = current.copy(completed = !current.completed)
