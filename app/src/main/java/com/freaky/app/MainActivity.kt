@@ -281,6 +281,7 @@ private fun FreakyApp() {
                         onBack = { tab = 0 }, onSignOut = { auth.signOut() }, syncError = syncError,
                         modifier = Modifier.padding(padding)
                     )
+                    4 -> ExerciseLibraryPage(canAdd = false, onBack = { tab = 0 }, onSelect = {}, modifier = Modifier.padding(padding))
                 }
             }
         }
