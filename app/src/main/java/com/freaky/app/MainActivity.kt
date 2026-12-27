@@ -35,11 +35,11 @@ private val White = Color(0xFFF5F5F5)
 private val Muted = Color(0xFF999999)
 private val Soft = Color(0xFFBDBDBD)
 
-private data class Exercise(
+internal data class Exercise(
     val id: String, val name: String, val muscle: String,
     val sets: Int, val reps: String, val rest: Int
 )
-private data class Routine(val id: String, val name: String, val exercises: List<Exercise>)
+internal data class Routine(val id: String, val name: String, val exercises: List<Exercise>)
 
 private fun parseRoutines(raw: String): List<Routine> {
     return try {
