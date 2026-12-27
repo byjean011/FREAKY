@@ -881,7 +881,7 @@ private fun WorkoutMetric(
 }
 
 @Composable
-private fun WorkoutTableLabel(label: String, weight: Float) {
+private fun RowScope.WorkoutTableLabel(label: String, weight: Float) {
     Text(
         label,
         modifier = Modifier.weight(weight),
