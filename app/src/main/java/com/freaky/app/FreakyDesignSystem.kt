@@ -1,10 +1,10 @@
 package com.freaky.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -13,23 +13,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Tokens visuais compartilhados do FREAKY. */
+/** Design tokens do FREAKY: dark mode de alto contraste e cores funcionais. */
 internal object FreakyDesign {
-    val background = Color(0xFF090909)
-    val surface = Color(0xFF171717)
-    val surfaceElevated = Color(0xFF202020)
-    val primary = Color(0xFFF5F5F5)
-    val secondary = Color(0xFFBDBDBD)
-    val muted = Color(0xFF858585)
-    val divider = Color(0xFF303030)
-    val accent = Color(0xFFB7F36B)
-    val warning = Color(0xFFFFC66D)
-    val danger = Color(0xFFFF7777)
+    val background = Color(0xFF000000)
+    val surface = Color(0xFF0D0E11)
+    val surfaceElevated = Color(0xFF14161B)
+    val surfaceHighest = Color(0xFF1C1F26)
+    val primary = Color(0xFFF5F7FA)
+    val secondary = Color(0xFFB5BBC6)
+    val muted = Color(0xFF858D9A)
+    val divider = Color(0xFF262B36)
+    val border = Color(0xFF262B36)
+
+    val accent = Color(0xFF0A84FF)
+    val success = Color(0xFF30D158)
+    val successContainer = Color(0x2630D158)
+    val gold = Color(0xFFFFD60A)
+    val danger = Color(0xFFFF453A)
+    val warning = Color(0xFFFF9F0A)
+
     val radiusSmall = 10.dp
     val radiusMedium = 15.dp
     val radiusLarge = 20.dp
     val pagePadding = 18.dp
     val sectionSpacing = 18.dp
+    val controlHeight = 48.dp
 }
 
 @Composable
@@ -40,6 +48,7 @@ internal fun FreakyCard(
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(FreakyDesign.radiusMedium),
+        border = BorderStroke(1.dp, FreakyDesign.border),
         colors = CardDefaults.cardColors(containerColor = FreakyDesign.surface)
     ) {
         Column(
