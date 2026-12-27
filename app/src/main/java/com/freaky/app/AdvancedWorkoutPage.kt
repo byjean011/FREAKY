@@ -106,7 +106,7 @@ internal fun AdvancedWorkoutPage(
     val exerciseNotes = remember(routine.id) { mutableStateMapOf<String, String>() }
     val restDurations = remember(routine.id) { mutableStateMapOf<String, Int>() }
 
-    var elapsedSeconds by remember(routine.id) { mutableIntStateOf(0) }
+    val elapsedSecondsState = remember(routine.id) { mutableIntStateOf(0) }
     var timerRunning by remember(routine.id) { mutableStateOf(true) }
     var restRemaining by remember(routine.id) { mutableIntStateOf(0) }
     var restRunning by remember(routine.id) { mutableStateOf(false) }
@@ -119,7 +119,7 @@ internal fun AdvancedWorkoutPage(
     LaunchedEffect(timerRunning) {
         while (timerRunning) {
             delay(1000)
-            elapsedSeconds += 1
+            elapsedSecondsState.intValue += 1
         }
     }
     LaunchedEffect(restRunning, restRemaining) {
@@ -193,7 +193,7 @@ internal fun AdvancedWorkoutPage(
             .put("id", java.util.UUID.randomUUID().toString())
             .put("routineName", routine.name)
             .put("finishedAt", System.currentTimeMillis())
-            .put("durationSeconds", elapsedSeconds)
+            .put("durationSeconds", elapsedSecondsState.intValue)
             .put("completedSets", completedSets)
             .put("totalSets", totalSets)
             .put("volumeKg", completedVolume)
@@ -265,7 +265,7 @@ internal fun AdvancedWorkoutPage(
                 ) {
                     Icon(Icons.Filled.Timer, null, tint = WorkoutAccent, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(formatWorkoutTime(elapsedSeconds), color = WorkoutText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    WorkoutElapsedText(elapsedSecondsState, WorkoutText, 11.sp, FontWeight.SemiBold)
                     IconButton(
                         onClick = { timerRunning = !timerRunning },
                         modifier = Modifier.size(28.dp)
@@ -306,7 +306,7 @@ internal fun AdvancedWorkoutPage(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            WorkoutMetric("DURAÇÃO", formatWorkoutTime(elapsedSeconds), Alignment.Start)
+            WorkoutElapsedMetric(elapsedSecondsState)
             WorkoutMetric("VOLUME", "%.1f kg".format(completedVolume), Alignment.CenterHorizontally)
             WorkoutMetric("SÉRIES", completedSets.toString() + "/" + totalSets, Alignment.End)
         }
@@ -822,7 +822,7 @@ internal fun AdvancedWorkoutPage(
             title = { Text("Finalizar treino?", color = WorkoutText) },
             text = {
                 Text(
-                    "Duração: " + formatWorkoutTime(elapsedSeconds) +
+                    "Duração: " + formatWorkoutTime(elapsedSecondsState.intValue) +
                         " · Séries: " + completedSets + "/" + totalSets +
                         " · Volume: %.1f kg".format(completedVolume) +
                         ". O treino será salvo no histórico.",
@@ -870,6 +870,27 @@ internal fun AdvancedWorkoutPage(
             }
         )
     }
+}
+
+
+@Composable
+private fun WorkoutElapsedText(
+    elapsedSeconds: androidx.compose.runtime.MutableIntState,
+    color: Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight
+) {
+    Text(
+        formatWorkoutTime(elapsedSeconds.intValue),
+        color = color,
+        fontSize = fontSize,
+        fontWeight = fontWeight
+    )
+}
+
+@Composable
+private fun WorkoutElapsedMetric(elapsedSeconds: androidx.compose.runtime.MutableIntState) {
+    WorkoutMetric("DURAÇÃO", formatWorkoutTime(elapsedSeconds.intValue), Alignment.Start)
 }
 
 @Composable
