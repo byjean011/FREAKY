@@ -179,7 +179,7 @@ private fun FreakyApp() {
         persist()
     }
 
-    BackHandler(enabled = editingRoutineId != null) { showCancelRoutineDialog = true }
+    BackHandler(enabled = editingRoutineId != null && !showExerciseLibrary) { showCancelRoutineDialog = true }
 
     BackHandler(enabled = editingRoutineId == null) {
         val now = System.currentTimeMillis()
