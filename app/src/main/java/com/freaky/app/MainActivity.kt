@@ -8,6 +8,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -29,11 +33,11 @@ import androidx.compose.runtime.DisposableEffect
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Bg = Color(0xFF090909)
-private val Panel = Color(0xFF191919)
-private val White = Color(0xFFF5F5F5)
-private val Muted = Color(0xFF999999)
-private val Soft = Color(0xFFBDBDBD)
+private val Bg = FreakyDesign.background
+private val Panel = FreakyDesign.surface
+private val White = FreakyDesign.primary
+private val Muted = FreakyDesign.muted
+private val Soft = FreakyDesign.secondary
 
 internal data class Exercise(
     val id: String, val name: String, val muscle: String,
@@ -83,6 +87,22 @@ private fun loadHistory(context: Context, uid: String): String = userPrefs(conte
 private fun saveHistory(context: Context, uid: String, raw: String) { userPrefs(context, uid).edit().putString("history", raw).apply() }
 private fun historyCount(raw: String): Int = try { JSONArray(raw).length() } catch (_: Exception) { 0 }
 private fun lastHistoryName(raw: String): String = try { JSONArray(raw).let { if (it.length() == 0) "Nenhum treino registrado" else it.getJSONObject(it.length()-1).optString("routineName", "Treino") } } catch (_: Exception) { "Nenhum treino registrado" }
+
+private fun weeklyHistoryStats(raw: String): Pair<Int, Double> = try {
+    val cutoff = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+    val entries = JSONArray(raw)
+    var count = 0
+    var volume = 0.0
+    for (i in 0 until entries.length()) {
+        val entry = entries.optJSONObject(i) ?: continue
+        val timestamp = entry.optLong("finishedAt", entry.optLong("timestamp", 0L))
+        if (timestamp >= cutoff) {
+            count++
+            volume += entry.optDouble("volumeKg", entry.optDouble("volume", 0.0))
+        }
+    }
+    count to volume
+} catch (_: Exception) { 0 to 0.0 }
 
 private fun newId() = java.util.UUID.randomUUID().toString()
 
@@ -181,29 +201,25 @@ private fun FreakyApp() {
 
     BackHandler(enabled = editingRoutineId != null && !showExerciseLibrary) { showCancelRoutineDialog = true }
 
-    BackHandler(enabled = editingRoutineId == null) {
-        val now = System.currentTimeMillis()
-        if (now - lastBackPressed < 2000L) {
-            (context as? Activity)?.finish()
+    BackHandler(enabled = editingRoutineId == null && activeRoutineId == null) {
+        if (tab != 0) {
+            // Nas páginas internas, Voltar retorna à página inicial do aplicativo.
+            tab = 0
         } else {
-            lastBackPressed = now
-            Toast.makeText(context, "Pressione voltar novamente para sair", Toast.LENGTH_SHORT).show()
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressed < 2000L) {
+                (context as? Activity)?.finish()
+            } else {
+                lastBackPressed = now
+                Toast.makeText(context, "Pressione voltar novamente para sair", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = White, background = Bg, surface = Panel)) {
         Scaffold(containerColor = Bg, bottomBar = {
             if (activeRoutineId == null && editingRoutineId == null && !showExerciseLibrary) {
-                NavigationBar(containerColor = Panel) {
-                    val names = listOf("Início", "Rotinas", "Histórico", "Perfil", "Biblioteca")
-                    val icons = listOf(Icons.Filled.Home, Icons.Filled.FitnessCenter, Icons.Filled.History, Icons.Filled.Person, Icons.Filled.Search)
-                    names.forEachIndexed { i, name ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i },
-                            icon = { Icon(icons[i], null) }, label = { Text(name) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
-                                indicatorColor = White.copy(alpha = .12f), unselectedIconColor = Muted, unselectedTextColor = Muted))
-                    }
-                }
+                FreakyBottomBar(selected = tab, onSelect = { tab = it })
             }
         }) { padding ->
             val active = routines.firstOrNull { it.id == activeRoutineId }
@@ -252,10 +268,29 @@ private fun FreakyApp() {
                         editingRoutineDraft = null
                     }, modifier = Modifier.padding(padding))
                 else -> when (tab) {
-                    0 -> HomePage(routines.size, sessions, lastWorkout, onLibrary = { tab = 4 }, onCreate = {
-                        val r = Routine(newId(), "Minha rotina", emptyList())
-                        editingRoutineId = r.id; editingRoutineDraft = r
-                    }, onRoutines = { tab = 1 }, modifier = Modifier.padding(padding))
+                    0 -> HomePage(
+                        routines = routines.toList(),
+                        sessions = sessions,
+                        last = lastWorkout,
+                        historyRaw = historyRaw,
+                        onLibrary = { tab = 4 },
+                        onCreate = {
+                            val r = Routine(newId(), "Minha rotina", emptyList())
+                            editingRoutineId = r.id
+                            editingRoutineDraft = r
+                        },
+                        onRoutines = { tab = 1 },
+                        onHistory = { tab = 2 },
+                        onStart = { routine ->
+                            activeRoutineId = routine.id
+                            completedSets = emptyMap()
+                            loads = emptyMap()
+                            repsDone = emptyMap()
+                            restRemaining = 0
+                            restRunning = false
+                        },
+                        modifier = Modifier.padding(padding)
+                    )
                     1 -> RoutinesPage(routines.toList(),
                         onCreate = {
                             val r = Routine(newId(), "Nova rotina", emptyList())
@@ -268,7 +303,7 @@ private fun FreakyApp() {
                             activeRoutineId = it.id; completedSets = emptyMap(); loads = emptyMap(); repsDone = emptyMap()
                             restRemaining = 0; restRunning = false
                         }, modifier = Modifier.padding(padding))
-                    2 -> HistoryPage(historyRaw, sessions, lastWorkout, onBack = { tab = 0 }, modifier = Modifier.padding(padding))
+                    2 -> AnalyticsPage(historyRaw, modifier = Modifier.padding(padding))
                     3 -> ProfilePage(
                         displayName = profileName, email = currentUser?.email.orEmpty(), bio = profileBio,
                         onSave = { name, bio ->
@@ -306,35 +341,419 @@ private fun FreakyApp() {
 }
 
 @Composable
-private fun HomePage(routineCount: Int, sessions: Int, last: String, onLibrary: () -> Unit, onCreate: () -> Unit, onRoutines: () -> Unit, modifier: Modifier) {
-    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Spacer(Modifier.height(8.dp))
-        Text("FREAKY", color = White, fontSize = 13.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-        Text("Seu treino. Suas regras.", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Text("Monte suas próprias rotinas e acompanhe sua evolução.", color = Muted, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Stat("ROTINAS", routineCount.toString(), "criadas", Modifier.weight(1f))
-            Stat("TREINOS", sessions.toString(), "concluídos", Modifier.weight(1f))
-        }
-        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                Icon(Icons.Filled.AddCircleOutline, null, tint = White, modifier = Modifier.size(30.dp))
-                Spacer(Modifier.height(10.dp))
-                Text("Comece do seu jeito", color = White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text("Crie uma rotina, escolha os exercícios e configure séries, repetições e descanso.", color = Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(14.dp))
-                Button(onCreate, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = White), shape = RoundedCornerShape(12.dp)) {
-                    Text("Criar minha rotina", color = Color.Black, fontWeight = FontWeight.Bold)
+private fun HomePage(
+    routines: List<Routine>,
+    sessions: Int,
+    last: String,
+    historyRaw: String,
+    onLibrary: () -> Unit,
+    onCreate: () -> Unit,
+    onRoutines: () -> Unit,
+    onHistory: () -> Unit,
+    onStart: (Routine) -> Unit,
+    modifier: Modifier
+) {
+    val weekly = remember(historyRaw) { weeklyHistoryStats(historyRaw) }
+    val quickStart = routines.size == 1
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 22.dp,
+            bottom = 30.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "FREAKY",
+                        color = FreakyDesign.primary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 3.2.sp
+                    )
+                    Text(
+                        "TRAINING SYSTEM",
+                        color = FreakyDesign.muted,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.1.sp
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    color = FreakyDesign.surfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, FreakyDesign.border)
+                ) {
+                    Text(
+                        "01 / 04",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        color = FreakyDesign.secondary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
                 }
             }
         }
-        OutlinedButton(onRoutines, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-            Icon(Icons.Filled.FitnessCenter, null); Spacer(Modifier.width(8.dp)); Text("Ver minhas rotinas")
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = FreakyDesign.accent,
+                        shape = RoundedCornerShape(2.dp),
+                        modifier = Modifier.size(width = 18.dp, height = 2.dp)
+                    ) {}
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "DISCIPLINA • PERFORMANCE",
+                        color = FreakyDesign.accent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp
+                    )
+                }
+                Text(
+                    "Construa sua\npróxima evolução.",
+                    color = FreakyDesign.primary,
+                    fontSize = 34.sp,
+                    lineHeight = 37.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-1.2).sp
+                )
+                Text(
+                    "Treine com intenção. Registre cada avanço.",
+                    color = FreakyDesign.secondary,
+                    fontSize = 12.sp
+                )
+            }
         }
-        OutlinedButton(onLibrary, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-            Icon(Icons.Filled.Search, null); Spacer(Modifier.width(8.dp)); Text("Abrir biblioteca de exercícios")
+
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+                    .clickable {
+                        if (quickStart) onStart(routines.first())
+                        else if (routines.isEmpty()) onCreate()
+                        else onRoutines()
+                    },
+                shape = RoundedCornerShape(22.dp),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    FreakyDesign.accent.copy(alpha = 0.55f)
+                ),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF101F36))
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(17.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (routines.isEmpty()) "SEU PRÓXIMO PASSO" else "PRONTO PARA TREINAR?",
+                            color = Color(0xFF8DBBFF),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Filled.ArrowOutward,
+                            contentDescription = null,
+                            tint = Color(0xFF8DBBFF),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                when {
+                                    routines.isEmpty() -> "Monte sua primeira rotina"
+                                    quickStart -> routines.first().name
+                                    else -> "Escolha sua rotina"
+                                },
+                                color = Color.White,
+                                fontSize = 21.sp,
+                                lineHeight = 25.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                when {
+                                    routines.isEmpty() -> "Organize seus exercícios e comece a acompanhar sua evolução."
+                                    quickStart -> "${routines.first().exercises.size} exercícios • ${routines.first().exercises.sumOf { it.sets }} séries planejadas"
+                                    else -> "${routines.size} rotinas disponíveis para iniciar."
+                                },
+                                color = Color(0xFFB8CBE5),
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Surface(
+                            color = FreakyDesign.accent,
+                            shape = RoundedCornerShape(17.dp),
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (routines.isEmpty()) Icons.Filled.Add else Icons.Filled.PlayArrow,
+                                    contentDescription = if (routines.isEmpty()) "Criar rotina" else "Iniciar treino",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(31.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        color = Color.White.copy(alpha = 0.09f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (routines.isEmpty()) "CRIAR ROTINA" else "INICIAR SESSÃO",
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.3.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Filled.ChevronRight, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
+            }
         }
-        Text("Último treino: $last", color = Muted, fontSize = 11.sp)
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            "PAINEL DE DESEMPENHO",
+                            color = FreakyDesign.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp
+                        )
+                        Text("Últimos 7 dias", color = FreakyDesign.muted, fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onHistory, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
+                        Text("ANALYTICS", color = FreakyDesign.accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                        Icon(Icons.Filled.ArrowOutward, null, tint = FreakyDesign.accent, modifier = Modifier.size(13.dp))
+                    }
+                }
+                Surface(
+                    color = FreakyDesign.surface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, FreakyDesign.border)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("TREINOS", color = FreakyDesign.muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text(
+                                weekly.first.toString(),
+                                color = FreakyDesign.primary,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            Text("sessões concluídas", color = FreakyDesign.secondary, fontSize = 9.sp)
+                        }
+                        Surface(color = FreakyDesign.border, modifier = Modifier.width(1.dp).height(57.dp)) {}
+                        Spacer(Modifier.width(17.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text("VOLUME TOTAL", color = FreakyDesign.muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text(
+                                "%.0f".format(weekly.second),
+                                color = FreakyDesign.primary,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            Text("kg movimentados", color = FreakyDesign.secondary, fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("ROTINAS", color = FreakyDesign.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Text("Sua estrutura de treinamento", color = FreakyDesign.muted, fontSize = 10.sp)
+                }
+                TextButton(onClick = onRoutines, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)) {
+                    Text("VER TODAS", color = FreakyDesign.accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Icon(Icons.Filled.ChevronRight, null, tint = FreakyDesign.accent, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+
+        if (routines.isEmpty()) {
+            item {
+                Surface(
+                    color = FreakyDesign.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, FreakyDesign.border)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("AINDA NÃO HÁ ROTINAS", color = FreakyDesign.muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text("Sua jornada começa com um plano.", color = FreakyDesign.primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Button(
+                            onClick = onCreate,
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            shape = RoundedCornerShape(13.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FreakyDesign.accent)
+                        ) {
+                            Icon(Icons.Filled.Add, null, tint = Color.White)
+                            Spacer(Modifier.width(7.dp))
+                            Text("Criar primeira rotina", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else {
+            items(routines.take(3), key = { it.id }) { routine ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clickable { onStart(routine) },
+                    color = FreakyDesign.surface,
+                    shape = RoundedCornerShape(17.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, FreakyDesign.border)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            (routines.indexOf(routine) + 1).toString().padStart(2, '0'),
+                            color = FreakyDesign.accent,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(routine.name, color = FreakyDesign.primary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${routine.exercises.size} exercícios   /   ${routine.exercises.sumOf { it.sets }} séries",
+                                color = FreakyDesign.muted,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Icon(Icons.Filled.PlayCircleOutline, null, tint = FreakyDesign.accent, modifier = Modifier.size(23.dp))
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onLibrary),
+                color = FreakyDesign.surfaceElevated,
+                shape = RoundedCornerShape(17.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, FreakyDesign.border)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.GridView, null, tint = FreakyDesign.accent, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("BIBLIOTECA DE EXERCÍCIOS", color = FreakyDesign.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                        Text("Explore movimentos e grupos musculares", color = FreakyDesign.muted, fontSize = 9.sp)
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = FreakyDesign.secondary, modifier = Modifier.size(18.dp))
+                }
+            }
+            Text(
+                "ÚLTIMO TREINO  /  $last",
+                color = FreakyDesign.muted,
+                fontSize = 9.sp,
+                letterSpacing = 0.4.sp,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun FreakyBottomBar(selected: Int, onSelect: (Int) -> Unit) {
+    Surface(
+        color = Color(0xFF080A0E),
+        border = androidx.compose.foundation.BorderStroke(1.dp, FreakyDesign.border),
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 7.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val names = listOf("Início", "Rotinas", "Histórico", "Perfil", "Exercícios")
+            val icons = listOf(
+                Icons.Filled.Home,
+                Icons.Filled.FitnessCenter,
+                Icons.Filled.QueryStats,
+                Icons.Filled.Person,
+                Icons.Filled.GridView
+            )
+            names.forEachIndexed { index, name ->
+                val isSelected = selected == index
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        color = if (isSelected) FreakyDesign.accent.copy(alpha = 0.16f) else Color.Transparent,
+                        shape = RoundedCornerShape(11.dp)
+                    ) {
+                        Icon(
+                            icons[index],
+                            contentDescription = name,
+                            tint = if (isSelected) FreakyDesign.accent else FreakyDesign.muted,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 5.dp).size(19.dp)
+                        )
+                    }
+                    Text(
+                        name,
+                        color = if (isSelected) FreakyDesign.primary else FreakyDesign.muted,
+                        fontSize = 9.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 
